@@ -1,9 +1,8 @@
-import { isStructure } from './units'
+import { enqueueBuild } from './economy'
+import { enqueueOrder, isStructure } from './units'
 import { clampToMap } from './world'
 import type { AirframeKind } from './airframes'
 import type { Command, CommandKind, EntityKind, MatchState, Order, PlayerId, Vec2 } from './types'
-
-const MAX_QUEUE = 4 // §8.2: up to 4 entries per entity, FIFO
 
 /** §8.1 valid-for column: move/hold are universal, attack orders need a weapon */
 const UNARMED: readonly AirframeKind[] = ['awacs', 'ewJammer']
@@ -16,8 +15,10 @@ export function canOrder(kind: EntityKind, order: CommandKind): boolean {
 
 const finite = (p: Vec2): boolean => Number.isFinite(p.x) && Number.isFinite(p.z)
 
-/** §4.1 step 1 (input drain): validate + enqueue one command batch */
+/** §4.1 step 1 (input drain): validate + enqueue one manual command batch (§8.8) */
 export function applyCommand(state: MatchState, cmd: Command): boolean {
+  // §8.1: build is a base action through the airfield queue, not an entity order
+  if (cmd.kind === 'build') return cmd.buildKind !== undefined && enqueueBuild(state, cmd.playerId, cmd.buildKind)
   let applied = false
   for (const unitId of new Set(cmd.unitIds)) { // D4: one selection names a unit once
     const e = state.entities.get(unitId)
@@ -25,9 +26,7 @@ export function applyCommand(state: MatchState, cmd: Command): boolean {
 
     const order = buildOrder(state, cmd, cmd.playerId)
     if (!order) continue
-    e.orderQueue.push(order)
-    while (e.orderQueue.length > MAX_QUEUE) e.orderQueue.shift()
-    applied = true
+    if (enqueueOrder(e, order, 'MANUAL')) applied = true
   }
   return applied
 }

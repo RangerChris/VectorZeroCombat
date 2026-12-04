@@ -155,31 +155,28 @@ describe('phase-1 QA: combat resolution boundaries §4.1/§4.2', () => {
     expect(b.hp).toBeLessThan(130) // …but its outgoing fire for that tick had already landed
   })
 
-  // §4.1 says "apply damage for every armed entity … resolve deaths" — i.e. the
-  // fire phase is one instant. The implementation checks alive() lazily inside
-  // the fire loop, so on the killing tick the higher-id unit loses its return
-  // shot and the LOWER-id unit survives a symmetric attrition race by margin.
-  // CHARACTERIZATION: intra-tick fire order id-dependence (D2, §4.1 simultaneity) — pending design ruling, do not treat as spec
-  it('[documents id-order tiebreak] symmetric duel: lower id survives the final exchange', () => {
+  // §4.6 (QA ruling, phase 1): snapshot → shots computed ascending by id against
+  // the snapshot → damage applied ascending by shooter id → deaths at phase end.
+  // No unit loses its own shot on the tick it dies, so perfectly symmetric
+  // fighters kill each other on the SAME tick.
+  it('§4.6: symmetric duel resolves as a mutual kill on the same tick', () => {
     const s = isolated()
     const a = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
     const b = spawnKinds(s, 1, 'fighterJet', { x: 300, z: 0 })
+    let deathTick = -1
     let deathEvents = 0
-    for (let t = 0; t < 200; t++) {
+    for (let t = 0; t < 200 && deathEvents === 0; t++) {
       step(s, [])
       const killed = s.events.filter(e => e.type === 'entityDestroyed').length
       if (killed > 0) {
+        deathTick = s.tick - 1
         deathEvents += killed
-        // only ONE death in this tick and not both fighters
-        expect(killed).toBe(1)
-        expect(s.entities.has(a.id) !== s.entities.has(b.id)).toBe(true)
+        expect(killed, 'both fighters die in the same resolving tick').toBe(2)
+        expect(s.entities.has(a.id) && s.entities.has(b.id)).toBe(false)
       }
     }
-    expect(s.entities.has(a.id) !== s.entities.has(b.id), 'exactly one survived').toBe(true)
-    const survivor = s.entities.has(a.id) ? a : b
-    expect(survivor.id, 'lower id takes the exchange').toBe(Math.min(a.id, b.id))
-    expect(survivor.hp, `survivor hp=${survivor.hp}`).toBeLessThan(5) // by a hair
-    expect(deathEvents).toBe(1)
+    expect(deathEvents, 'both died before tick 200').toBe(2)
+    expect(s.events.filter(e => e.type === 'entityDestroyed').every(e => e.tick === deathTick)).toBe(true)
   })
 
   it('auto-target scores by dps×mult/maxHp, preferring the squadron (§4.2)', () => {
@@ -225,7 +222,10 @@ describe('phase-1 QA: orders §8.2/§8.3', () => {
     expect(f.orderState).toBe('IDLE')
   })
 
-  it('queue overflow drops the oldest entry even when that is a live attack (§8.2, chosen semantics)', () => {
+  // §8.8 ruled out the old "FIFO, cap 4, oldest dropped" behavior: manual orders
+  // front-insert, and only a manual front-insertion onto a FULL 4-entry queue
+  // pushes the length to 5 — at which point the oldest TAIL entry drops.
+  it('manual front-insertion retains the in-progress order; overflow drops the oldest tail (§8.8)', () => {
     const s = isolated()
     const f = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
     const foe = spawnKinds(s, 1, 'fighterJet', { x: -2000, z: 0 })
@@ -233,8 +233,13 @@ describe('phase-1 QA: orders §8.2/§8.3', () => {
     for (let i = 0; i < 4; i++) {
       applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 100 + i, z: 0 } })
     }
-    expect(f.orderQueue.length).toBe(4)
-    expect(f.orderQueue[0].kind).toBe('move') // attack evicted by the FIFO cap
+    expect(f.orderQueue.length).toBe(5) // attack pushed back to position 4, nothing dropped yet
+    expect(f.orderQueue[0].order.kind).toBe('move') // the newest manual order runs first
+    expect(f.orderQueue[4].order.kind).toBe('attack') // the live attack is retained, not evicted
+    // the 5th additional manual order is the only way to overflow: oldest tail drops
+    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 200, z: 0 } })
+    expect(f.orderQueue.length, 'overflow drops tail, never exceeds 5').toBe(5)
+    expect(f.orderQueue.some(entry => entry.order.kind === 'attack')).toBe(false)
     step(s, [])
     expect(f.orderState).toBe('MOVING')
   })
@@ -309,7 +314,7 @@ describe('phase-1 QA: world & borders §7', () => {
     const s = isolated()
     const f = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
     applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 5000, z: 5000 } })
-    expect(f.orderQueue[0], 'order resolved to the clamped point at issue time').toEqual({
+    expect(f.orderQueue[0].order, 'order resolved to the clamped point at issue time').toEqual({
       kind: 'move',
       point: { x: 3000, z: 2000 },
     })

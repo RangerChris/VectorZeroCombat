@@ -1,8 +1,9 @@
 import { AIRFRAME_STATS, type AirframeKind } from './airframes'
 import { applyCommand } from './commands'
 import { multiplier, targetClass } from './effectiveness'
-import { alive, applyDamage, isSquadron, isStructure, pruneDead, spawnEntity, weaponOf } from './units'
-import { AA_POS, AIRFIELD_POS, DT, MAP_BOUNDS, distance, losBlocked } from './world'
+import { tickAnnihilation, tickEconomy, tickZones } from './economy'
+import { alive, applyDamage, isSquadron, isStructure, popOrderEntry, pruneDead, spawnEntity, weaponOf } from './units'
+import { AA_POS, AIRFIELD_POS, DT, MAP_BOUNDS, ZONES, distance, losBlocked } from './world'
 import type { Command, Entity, EntityKind, MatchState, Vec2 } from './types'
 
 const DEG2RAD = Math.PI / 180
@@ -24,10 +25,11 @@ export function createMatch(seed: [number, number, number, number]): MatchState 
     tick: 0,
     seed,
     players: [
-      { credits: 400, buildQueue: [] },
-      { credits: 400, buildQueue: [] },
+      { credits: 400, buildQueue: [], annihilationTicks: 0 },
+      { credits: 400, buildQueue: [], annihilationTicks: 0 },
     ],
     entities: new Map(),
+    zones: ZONES.map(z => ({ id: z.id, owner: null, captureTicks: [0, 0], contested: false, holds: [false, false] })),
     nextEntityId: 1,
     events: [],
     winner: null,
@@ -57,10 +59,13 @@ const PHASE1_START: readonly (readonly [AirframeKind, number, number])[] = [
   ['stealthBomber', 900, -1900],
 ]
 
-/** §4.1 fixed tick order: input → orders/movement → damage → deaths → win check */
+/** §4.1 fixed tick order: input → economy → orders/movement → damage → zones → win check */
 export function step(state: MatchState, commands: Command[]): MatchState {
   state.events = []
   for (const cmd of commands) applyCommand(state, cmd)
+
+  // §4.1 step 2: income, build queues, completions
+  tickEconomy(state)
 
   // §11.1: entity update order = ascending immutable id
   const ids = sortedIds(state)
@@ -69,13 +74,14 @@ export function step(state: MatchState, commands: Command[]): MatchState {
     const e = state.entities.get(id)
     if (e && alive(e)) updateEntity(state, e)
   }
-  for (const id of ids) {
-    const e = state.entities.get(id)
-    if (e && alive(e) && e.targetId != null) fireAt(state, e, state.entities.get(e.targetId))
-    if (e && alive(e) && e.kind === 'stealthBomber') tailGun(state, e)
-  }
 
-  pruneDead(state)
+  firePhase(state, ids)
+
+  // TODO(§4.1 step 7): bomb entities tick after the fire phase — a released
+  // bomb's blast can kill a unit that already fired this tick (§4.6 note). No
+  // bombs exist yet; ordering guard when bombing.ts lands.
+
+  tickZones(state)
   checkWinner(state)
   for (const id of ids) {
     const e = state.entities.get(id)
@@ -100,9 +106,20 @@ function updateEntity(state: MatchState, e: Entity): void {
     return
   }
 
+  // §6.2: docked at the pad until the takeoff delay expires, then fly out
+  if (e.dockedUntilTick !== undefined) {
+    if (e.dockedUntilTick > state.tick) {
+      e.orderState = 'DOCKED'
+      e.speed = 0
+      return
+    }
+    e.dockedUntilTick = undefined
+  }
+
   const stats = AIRFRAME_STATS[e.kind as AirframeKind] // structure branch returned above
   const weapon = weaponOf(e)
-  const order = e.orderQueue[0] ?? null
+  const head = e.orderQueue[0] // §8.8: entries carry {order, cls, state}
+  let order = head?.order ?? null
 
   // §4.2 unarmed auto-evade. Phase-1 simplification: evasion overrides ordered
   // movement outright (route blending comes with §8.6's full order model).
@@ -122,7 +139,8 @@ function updateEntity(state: MatchState, e: Entity): void {
     if (order?.kind === 'attack') {
       const t = state.entities.get(order.targetId)
       if (t && alive(t)) engage = t
-      else e.orderQueue.shift() // target gone → pop, resume the next order
+      else popOrderEntry(e) // §8.3 target dead → pop; the next entry resumes its retained state
+      order = e.orderQueue[0]?.order ?? null
     }
     if (!engage && e.orderState === 'ENGAGING' && !noAuto) {
       const t = bestTarget(state, e, weapon, weapon.range * ENGAGE_DROP)
@@ -131,6 +149,8 @@ function updateEntity(state: MatchState, e: Entity): void {
         e.lostTargetSinceTick = undefined
       } else if (e.lostTargetSinceTick === undefined) {
         e.lostTargetSinceTick = state.tick // start the disengage grace (§8.3: 3 s)
+        brake(e, stats) // hold the engagement; disengage only once the latch elapses
+        return
       } else if (state.tick - e.lostTargetSinceTick < ENGAGE_DROP_TICKS) {
         brake(e, stats) // keep the engagement state, nothing to shoot at yet
         return
@@ -168,10 +188,7 @@ function updateEntity(state: MatchState, e: Entity): void {
   if (order?.kind === 'move' || order?.kind === 'attackMove') {
     e.orderState = 'MOVING'
     moveToPoint(e, order.point, stats)
-    if (distance(e.pos, order.point) <= ARRIVE_EPS) {
-      e.orderQueue.shift()
-      if (!e.orderQueue[0]) e.orderState = 'IDLE'
-    }
+    if (distance(e.pos, order.point) <= ARRIVE_EPS) popOrderEntry(e)
     return
   }
 
@@ -180,27 +197,55 @@ function updateEntity(state: MatchState, e: Entity): void {
   brake(e, stats)
 }
 
-// --- targeting & damage (§4.1 step 6, §4.2) --------------------------------
+// --- targeting & damage (§4.1 step 6, §4.2, §4.6) ---------------------------
 
-function fireAt(state: MatchState, e: Entity, target: Entity | undefined): void {
-  const weapon = weaponOf(e)
-  if (!weapon || !target || !alive(target) || target.owner === e.owner) return
-  const d = distance(e.pos, target.pos)
-  if (d > weapon.range || losBlocked(e.pos, target.pos, altOf(e), altOf(target))) return
-  // §4.3: a squadron's combat power is aliveCount × per-drone dps
-  const dps = weapon.dps * (isSquadron(e) ? (e.aliveCount ?? 1) : 1)
-  applyDamage(state, target, dps * multiplier(e.kind, targetClass(target.kind)) * DT, e.id)
+interface Shot {
+  shooterId: number
+  target: Entity
+  dmg: number
 }
 
-/** §4.2: the tail gun — 250 m, only at whoever shot the bomber in the last 3 s */
-function tailGun(state: MatchState, e: Entity): void {
+/**
+ * §4.6 fire-phase resolution: snapshot → compute shots in ascending shooter id
+ * against the snapshot → apply all damage after every shot is computed,
+ * accumulated in the same ascending-id order (deterministic float rounding) →
+ * deaths resolve at phase end (pruneDead).
+ */
+function firePhase(state: MatchState, ids: number[]): void {
+  const shots: Shot[] = []
+  for (const id of ids) {
+    const e = state.entities.get(id)
+    if (!e || !alive(e)) continue // snapshot-valid shooters only (§4.6 step 2)
+    const target = e.targetId != null ? state.entities.get(e.targetId) : undefined
+    registerShot(shots, e, target, weaponOf(e))
+    if (e.kind === 'stealthBomber') tailGunShot(state, shots, e)
+  }
+  // §4.6 step 3: accumulate in ascending shooter-id order — shots were
+  // registered ascending, so the array order IS the accumulation order.
+  for (const shot of shots) applyDamage(state, shot.target, shot.dmg, shot.shooterId)
+  pruneDead(state) // §4.6 step 4: deaths resolve at phase end
+}
+
+/** §4.2 targeting gate against the (pre-phase) snapshot: range + unblocked LOS */
+function registerShot(shots: Shot[], e: Entity, target: Entity | undefined, weapon: { dps: number; range: number } | null): void {
+  if (!weapon || !target || !alive(target) || target.owner === e.owner) return
+  if (distance(e.pos, target.pos) > weapon.range) return
+  if (losBlocked(e.pos, target.pos, altOf(e), altOf(target))) return
+  // §4.3: a squadron's combat power is aliveCount × per-drone dps
+  const dps = weapon.dps * (isSquadron(e) ? (e.aliveCount ?? 1) : 1)
+  shots.push({ shooterId: e.id, target, dmg: dps * multiplier(e.kind, targetClass(target.kind)) * DT })
+}
+
+/** §4.2: the tail gun — 250 m, only at whoever shot the bomber in the last 3 s;
+ * eligibility (lastDamagedBy) is read at snapshot time, before any damage applies. */
+function tailGunShot(state: MatchState, shots: Shot[], e: Entity): void {
   const hit = e.lastDamagedBy
   if (!hit || state.tick - hit.tick > TAIL_GUN_TICKS || hit.id >= state.nextEntityId) return
   const shooter = state.entities.get(hit.id)
   if (!shooter || !alive(shooter) || shooter.owner === e.owner) return
   if (distance(e.pos, shooter.pos) > TAIL_GUN_RANGE) return
   if (losBlocked(e.pos, shooter.pos, altOf(e), altOf(shooter))) return
-  applyDamage(state, shooter, AIRFRAME_STATS.stealthBomber.weaponDps * multiplier('stealthBomber', targetClass(shooter.kind)) * DT, e.id)
+  shots.push({ shooterId: e.id, target: shooter, dmg: AIRFRAME_STATS.stealthBomber.weaponDps * multiplier('stealthBomber', targetClass(shooter.kind)) * DT })
 }
 
 /** §4.2 auto-target: (dps × class mult) / targetHP, ties to lowest id */
@@ -311,18 +356,26 @@ function clampToBorders(e: Entity): void {
 
 // --- win conditions (§10.1) --------------------------------------------------
 
+/**
+ * Primary: enemy airfield down = immediate loss. Fallback: annihilation
+ * (annihilationTicks reaching the window). Same-tick double loss = draw.
+ */
 function checkWinner(state: MatchState): void {
   if (state.winner !== null) return
-  let playerAlive = false
-  let aiAlive = false
+  const standing = [false, false] as [boolean, boolean]
   for (const e of state.entities.values()) {
-    if (e.kind !== 'airfield') continue
-    if (e.owner === 0) playerAlive = true
-    else aiAlive = true
+    if (e.kind === 'airfield') standing[e.owner] = true
   }
-  if (!playerAlive && !aiAlive) state.winner = 'draw'
-  else if (!playerAlive) state.winner = 1
-  else if (!aiAlive) state.winner = 0
+  let out0 = !standing[0]
+  let out1 = !standing[1]
+  // the fallback is only meaningful while both airfields still stand (precedence)
+  if (!out0 && !out1) {
+    out0 = tickAnnihilation(state, 0)
+    out1 = tickAnnihilation(state, 1)
+  }
+  if (out0 && out1) state.winner = 'draw'
+  else if (out0) state.winner = 1
+  else if (out1) state.winner = 0
 }
 
 // --- serialization (§11.4 lite): canonical JSON for determinism/replay tests --
@@ -333,6 +386,7 @@ export function serializeState(state: MatchState): string {
     tick: state.tick,
     seed: state.seed,
     players: state.players,
+    zones: state.zones,
     nextEntityId: state.nextEntityId,
     winner: state.winner,
     entities,

@@ -30,14 +30,14 @@ describe('airframes', () => {
   })
 
   it('carries the §2.1 stat columns for every kind', () => {
-    const expected: Record<AirframeKind, { hp: number; turnRate: number; weaponDps: number; weaponRange: number; sight: number; radar: number; cruiseAlt: number }> = {
-      drone: { hp: 20, turnRate: 240, weaponDps: 5, weaponRange: 300, sight: 350, radar: 0, cruiseAlt: 250 },
-      fighterJet: { hp: 130, turnRate: 90, weaponDps: 30, weaponRange: 450, sight: 600, radar: 900, cruiseAlt: 450 },
-      helicopter: { hp: 110, turnRate: 120, weaponDps: 20, weaponRange: 400, sight: 500, radar: 0, cruiseAlt: 120 },
-      stealthBomber: { hp: 90, turnRate: 45, weaponDps: 6, weaponRange: 250, sight: 600, radar: 0, cruiseAlt: 500 },
-      interceptor: { hp: 120, turnRate: 90, weaponDps: 22, weaponRange: 950, sight: 600, radar: 1000, cruiseAlt: 550 },
-      awacs: { hp: 160, turnRate: 45, weaponDps: 0, weaponRange: 0, sight: 800, radar: 2600, cruiseAlt: 900 },
-      ewJammer: { hp: 60, turnRate: 240, weaponDps: 0, weaponRange: 0, sight: 400, radar: 600, cruiseAlt: 250 },
+    const expected: Record<AirframeKind, { buildSeconds: number; hp: number; turnRate: number; weaponDps: number; weaponRange: number; sight: number; radar: number; cruiseAlt: number }> = {
+      drone: { buildSeconds: 24, hp: 20, turnRate: 240, weaponDps: 5, weaponRange: 300, sight: 350, radar: 0, cruiseAlt: 250 },
+      fighterJet: { buildSeconds: 30, hp: 130, turnRate: 90, weaponDps: 30, weaponRange: 450, sight: 600, radar: 900, cruiseAlt: 450 },
+      helicopter: { buildSeconds: 26, hp: 110, turnRate: 120, weaponDps: 20, weaponRange: 400, sight: 500, radar: 0, cruiseAlt: 120 },
+      stealthBomber: { buildSeconds: 60, hp: 90, turnRate: 45, weaponDps: 6, weaponRange: 250, sight: 600, radar: 0, cruiseAlt: 500 },
+      interceptor: { buildSeconds: 34, hp: 120, turnRate: 90, weaponDps: 22, weaponRange: 950, sight: 600, radar: 1000, cruiseAlt: 550 },
+      awacs: { buildSeconds: 48, hp: 160, turnRate: 45, weaponDps: 0, weaponRange: 0, sight: 800, radar: 2600, cruiseAlt: 900 },
+      ewJammer: { buildSeconds: 32, hp: 60, turnRate: 240, weaponDps: 0, weaponRange: 0, sight: 400, radar: 600, cruiseAlt: 250 },
     }
     for (const kind of Object.keys(expected) as AirframeKind[]) {
       expect(AIRFRAME_STATS[kind], `stat mismatch for ${kind}`).toEqual({

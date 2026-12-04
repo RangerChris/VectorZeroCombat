@@ -65,12 +65,17 @@ scaled per target class by the matrix in §3. The stealth bomber also gets one b
 | id | Type | Cost | Build s | HP | Radar | Sight | Notes |
 |---|---|---|---|---|---|---|---|
 | `airfield` | Airfield (pre-built, 1 per player) | — | — | 1800 | 700 | 700 | Primary win objective; spawn + build queue + dock/repair-free pad |
-| `aaBattery` | AA battery | 320 | 25 | 260 | 800 | 500 | Max 2 built per base (excl. the starting one); fires only at non-docked airframes |
+| `aaBattery` | AA battery | 320 | 25 | 260 | 800 | 500 | Max **2 standing per base, counting the pre-built starter** (RULING, QA phase 3); fires only at non-docked airframes |
 | `radarStation` | Radar station | 280 | 20 | 150 | 2400 | 700 | Max 1; rebuildable after destruction |
 | `supplyDepot` | Supply depot | 240 | 20 | 200 | 0 | 0 | Max 1; airfield build queue speed × 1.25 (i.e., × 0.8 time) while it stands |
 
 > decided by game-designer: structures. Each base starts with **airfield + 1 AA battery**; the radar
-> station and supply depot must be built. This creates an early build decision (radar for awareness
+> station and supply depot must be built. AA cap, unambiguous (RULING, QA phase 3): the build gate is
+> `aliveAABatteries(owner) >= 2` — total **standing** batteries, counting the starter, never more than
+> 2. With the starter alive only ONE more can be built; if the starter is destroyed the player may
+> rebuild up to 2 total standing. (The earlier "max 2 built excl. starter" reading permitted 3 standing
+> once the starter died — not intended; a max of 3 standing AA per base is too static for a 12-minute
+> match.) This creates an early build decision (radar for awareness
 > first, or AA #2 / depot for tempo) without adding income modifiers — per the settled decision,
 > structures never produce income.
 >
@@ -168,8 +173,9 @@ AWACS and EW jammer have no attack row: they cannot deal damage at all.
 4. **Detection**: recompute the detection graph (§5) — cheap enough at 10 Hz for the PoC entity counts
    (≤ ~60 entities); if it ever grows, only re-detect entities that moved/received events.
 5. **AI**: run the strategic AI decision pass if the decision timer elapsed (§9).
-6. **Targeting & damage**: for every armed entity with a valid target in weapon range and unblocked LOS,
-   apply `dps × mult × dt` damage (instant application — see below). Resolve deaths.
+6. **Targeting & damage**: fire phase — for every armed entity with a valid target in weapon range and
+   unblocked LOS, compute its shot against the *pre-phase* target pool; damage is applied to all
+   targets only after every shot is computed; deaths resolve at phase end (see §4.6, QA ruling).
 7. **Bombs**: advance any in-flight bomb entities (§4.5), detonate on arrival, apply blast damage.
 8. **Zones**: tick capture timers, emit ownership changes.
 9. **Win/lose check** (§10).
@@ -233,6 +239,38 @@ Bomber executes **StrikeRun(target)** (§8.5). Mechanics:
 6. Cooldown: one bomb per run; a new run may be ordered as soon as the previous released (min 10 s
    between releases from the same bomber, to prevent bomb-pongs from one aircraft).
 7. Firing the bomb exposes the bomber for 15 s at 60 % signature range (§5.2).
+
+### 4.6 Fire-phase resolution — RULING (QA finding D2, phase 1)
+
+Finding: §4.1 originally implied simultaneous fire, but the natural lazy implementation makes the
+exchange id-order-dependent — a unit killed earlier in the same phase's loop loses its own shot, and
+near weapon-range boundaries the higher-id unit can get a free fire tick.
+
+**Ruling: adopt scheme (a) — "everyone shoots, deaths resolve at phase end."** Exact semantics for the
+step-6 fire phase of each tick:
+
+1. **Snapshot**: record `hp` and `alive` for every entity as of the start of the phase (and remember
+   each entity's current detection/targeting eligibility).
+2. **Shot computation**, in ascending entity id (deterministic targeting per §4.2): every armed entity
+   valid at snapshot time (alive, a detected target in weapon range with unblocked LOS) computes
+   `dmg = dps × mult(snapshot targetClass) × dt` and registers it against its target.
+3. **Apply**: accumulate registered damage onto snapshot HP, iterating shooters in the same ascending-id
+   order (fixed accumulation order so floating-point rounding is deterministic; the order must be part
+   of the spec because float addition is not associative).
+4. **Resolve deaths** at the end of the phase: entities at ≤ 0 HP die and are removed (§4.3 attrition
+   rules apply to the summed damage; squadron carry-damage takes the phase's total).
+
+Consequences, now true by construction:
+
+- No unit loses its own shot on the tick it dies — mutual kills happen; two fighters whose combined
+  DPS would kill each other inside the same window die on the same tick.
+- No free-fire ticks at range crossings: whether a unit gets a shot this tick depends only on
+  *snapshot* range/LOS, identical for both sides of an exchange, independent of id order.
+- Id order affects nothing observable except the (deterministic) rounding order of damage accumulation.
+- Determinism: fully deterministic — snapshot, ascending-id iteration, fixed accumulation order are
+  all pure functions of tick-start state. Step 7 (bombs) still runs after the fire phase, so a bomb
+  blast can kill a unit that already fired this tick; that ordering (fire first, then bombs) is the
+  specified tie-break and also matches step numbering in §4.1.
 
 ---
 
@@ -341,8 +379,9 @@ once built; no landing is modeled). Auras do not stack from multiple AWACS (use 
 ### 6.1 Income
 
 - **Base trickle: 12 credits/s**, always on, per player.
-- **Zone income**: only the zone **owner** earns, owner earns while the zone is **not contested**
-  (§7.4): West/East flank zones +6/s, North/South approach zones +8/s, Center +10/s.
+- **Zone income**: only the zone **owner** earns, and **only on ticks where the owner garrisons the
+  zone** (presence inside the radius; garrison-to-earn per §7.4 QA ruling, phase 2): West/East flank
+  zones +6/s, North/South approach zones +8/s, Center +10/s.
 - Maximum theoretical income with all 5 zones: 12 + 12 + 16 + 10 = 50/s (nobody gets this; with the
   two approach zones split, the plausible strong position is ~34/s).
 - No structures produce or modify income (settled). The supply depot's only effect is build speed.
@@ -363,7 +402,8 @@ once built; no landing is modeled). Auras do not stack from multiple AWACS (use 
 - Completed airframes: **dock at the airfield for 3 s (takeoff delay)**, then fly out to a rally point
   250 m in front of the airfield (the player's later orders supersede). Docked units sit on the pad
   (rendered), count as targetable by base strikes, and don't count as airborne for anything.
-- Starting state: each player begins with 400 credits and an empty queue.
+- Starting state: each player begins with 400 credits, an empty queue, and one starter drone squadron
+  docked at the pad (§10.2, QA ruling phase 2).
 
 > decided by game-designer: no repair, no re-arm, no fuel. They are all "numbers that make the player
 > manage inventory" and the PoC's fun is positional/detection play. Retreat-to-base exists (§8.7) to
@@ -409,16 +449,41 @@ Map bounds are hard: movement clamps to the rectangle; commands resolve to the c
   They sit on the straight shot from each base to its own approach zone and beyond, forcing a flanking
   decision on every push (go around east or west? through the cloud?).
 
-### 7.4 Zone capture
+### 7.4 Zone capture — clarified per QA ruling (phase 2): garrison-to-earn
 
-- A zone is `NEUTRAL` / `OWNED(A)` / `OWNED(B)` / `CONTESTED`.
-- Presence test: each player with ≥ 1 alive, airborne, non-ghost unit whose position is inside zone
-  radius "holds" that zone this tick.
-- Both sides holding (or neither, after initial neutral) ⇒ **CONTESTED**: owner earns nothing, capture
-  timers freeze and reset to zero.
-- One side holding alone: its capture timer accumulates; at **5 contiguous hold-seconds** the zone
-  becomes `OWNED` by that side. Owner change requires the same 5 s uncontested process (no instant
-  flips, no neutral hop).
+- A zone has an `owner` (`NEUTRAL`, `A`, or `B`) that only changes through the capture process below,
+  and a per-tick **presence** status. `CONTESTED` is a per-tick status, not a persistent owner value.
+- **Presence test**: a player "holds" a zone this tick iff it has ≥ 1 alive, airborne, non-docked,
+  non-ghost unit whose position is inside the zone radius.
+- **Garrison-to-earn (RULING — QA phase 2, option (i), confirmed over the implementer's literal
+  reading)**: *an owned zone an owner does not garrison earns the owner nothing*. Income flows to the
+  zone owner **only on ticks where the owner holds the zone** (presence inside the radius). An empty
+  owned zone is NOT contested — owner unchanged, no income, no fight over it until someone shows up.
+- **CONTESTED** = **strictly "both players hold the zone on the same tick"** — never anything else
+  (RULING — QA phase 4, confirming the recommended fix). While contested, nobody earns (income already
+  requires presence) and **both per-side capture timers scrub to zero**. There are no frozen partial
+  timers on contested ticks. An implementation may keep a per-zone `contested` flag for HUD/income
+  gating, but that flag MUST be computed as exactly the both-hold condition: if the flag is also set
+  on empty/un-held ticks (e.g., as an income-suppression device), timers must NOT scrub on those
+  ticks — only genuine both-hold ticks scrub. Banked progress survives an owner walking away; the
+  49-tick banked timer is lost only if the owner is still there while the enemy walks in.
+- **Capture timers are PER-SIDE, not per-zone (RULING — QA phase 3, option (b))**: each player
+  accumulates their **own** `(zone, player)` capture timer of contiguous solo uncontested hold
+  seconds. A holder swap does **not** inherit the previous holder's progress: the new holder's timer
+  starts at (or resumes only from) its own accumulated value. Characterized exploit this kills: under
+  the literal per-zone reading, A holding 49 ticks then dying as B walks in would flip the zone to B
+  on B's 1st presence tick — a free hand-off that turns any A/B rotation into instant capture. With
+  per-side timers, B needs B's own full 5 s. Symmetric for both sides, and it costs one extra counter
+  per (zone, player).
+- **Capture process**: when exactly one player holds a zone whose `owner` differs (or is `NEUTRAL`),
+  **that player's** capture timer accumulates; at **that player's 5 contiguous hold-seconds** the
+  zone's `owner` flips to them (from neutral, this is the initial capture; from an enemy, an owner
+  change). No instant flips, no neutral hop, no decay of `owner` or of own timers while un-held
+  (a player's own accumulated timer persists across interruptions, but any contested tick scrubs
+  **both** players' timers to zero, per the bullet above).
+- Consequence (intended): zones are *held*, not *owned* — raids on an ungarrisoned zone deny income
+  without ever completing a capture, and drone squadrons exist precisely to garrison (§3's
+  "zone-holding tool" role is load-bearing).
 
 ### 7.5 Spawns
 
@@ -426,6 +491,11 @@ Map bounds are hard: movement clamps to the rectangle; commands resolve to the c
   the pad with 3 s dock delay), starting AA battery offset 300 m east of the airfield, radar station
   build site 300 m west, supply depot build site 300 m behind (map-edge side). Sites are fixed slots,
   not free placement.
+  - **Slot coordinates (explicit, QA ruling phase 2)**: the naive "300 m behind" for the Blue airfield
+    at (0, −1800) landed at (0, −2100) — outside the map. Ruled positions, Blue: AA battery
+    **(+300, −1800)**, radar site **(−300, −1800)**, depot site **(0, −1950)** (150 m inside the −2000
+    border, directly behind the airfield). Red is the exact point-mirror: AA **(−300, +1800)**, radar
+    **(+300, +1800)**, depot **(0, +1950)**. All other slots sit exactly on the base row.
 
 > decided by game-designer: fixed build slots instead of free placement. Free placement is an entire
 > construction UI (placement validation, ghost previews, collision with everything); for a 12-minute
@@ -469,10 +539,15 @@ and a build menu. Rendering-wise this is all frontend; the sim exposes pure func
 
 ### 8.2 Order queue & precedence
 
-- Each entity holds an **order queue of up to 4 entries**; executed FIFO. A queued `strikeRun` may
-  follow a `move` (ingress → strike → egress → next order) with no micro needed.
-- Precedence (overrides, replaces the *front* of the queue only): manual `attack` overrides
-  auto-target; `retreat` and `hold` interrupt everything except an already-released bomb's egress.
+Each entity holds an order queue executed FIFO. A queued `strikeRun` may follow a `move`
+(ingress → strike → egress → next order) with no micro needed. Precedence and overflow semantics are
+ruled in §8.8 (QA finding, phase 1); the summary there is binding:
+
+- **Manual** orders insert at the queue **front** (they never wait behind pending moves); `hold` and
+  `retreat` additionally interrupt the in-progress order immediately (anything except an
+  already-released bomb's egress).
+- **Auto** orders (idle auto-defense, AI) only enter when the queue has free auto slots (cap 4);
+  overflow caused by manual front-insertion drops the **oldest** entry at the tail.
 
 ### 8.3 Per-unit order state machine
 
@@ -535,6 +610,44 @@ aborts to `STRIKE_EGRESS`.
 (docked = out of combat, targetable on the pad, does not count as an airframe for annihilation checks
 — it's in reserve). Squadrons retreat with current formation; a squad that retreats with 4/12 alive
 docks 4 drones that can later be topped up (§4.4).
+
+### 8.8 Order queue precedence & overflow — RULING (QA finding, phase 1)
+
+Finding: §8.2 originally claimed "precedence replaces the front", which was never implemented; the
+actual behavior was plain FIFO that drops the **oldest** order when the queue is full (even a live
+attack order) and makes manual `hold` wait behind pending auto moves.
+
+**Ruling: adopt the hybrid (option c)** — manual orders get priority entry, auto orders stay
+capacity-capped, and the FIFO-oldest-drop survives only as the overflow rule. Exact semantics:
+
+- **Order classes.** Every order is either `MANUAL` (issued by the player through the command UI) or
+  `AUTO` (sim-generated: idle auto-defense engagement, AI-issued orders, automatic retreat triggers).
+- **Manual entry.** A manual order is inserted at the **front** of the queue (position 0). The current
+  in-progress order, if any, is pushed back to position 1 **with its `orderState` retained** — it
+  resumes exactly where it was when the inserted order completes. Because a retained state is data,
+  this is deterministic; the entity model stores `orderState` *per queue entry*
+  (`orderQueue: {order, state}[]`), and re-activating an entry resumes its stored state.
+- **Interrupting manual orders.** `hold` and `retreat` are the exceptions: they abort the in-progress
+  order immediately (no push-back) and become the in-progress order. The only thing they cannot abort
+  is a bomb already in flight after release (its egress continues; a `retreat` issued mid-egress takes
+  effect the moment egress completes).
+- **In-progress ENGAGING state.** With a non-interrupting manual insertion, `ENGAGING` is *paused* —
+  the target lock and accumulated focus timers (e.g., the 3 s disengage latch in §8.3) are part of the
+  retained state and resume when the entry returns to the front. It is NOT re-evaluated from scratch.
+  (If the locked target died while paused, resuming falls through §8.3's normal "target dead"
+  transition.)
+- **Auto entry.** An AUTO order enters only when the queue contains **fewer than 4 AUTO entries**; it
+  always appends at the tail. If blocked, the auto order is dropped (auto orders are cheap to
+  re-offer on the next decision cycle — that is the intended behavior, not loss of input).
+- **Overflow rule.** The only way the queue length reaches 5 is a manual front-insertion onto a full
+  (4 AUTO) queue. When that happens, the **oldest entry at the tail** is dropped — regardless of
+  whether it is an in-progress or pending order and including a live `attack`. This is the kept
+  FIFO-oldest-drop: simple, predictable, and bounded (queue length can never exceed 5).
+- **Determinism.** Both classes, caps, and drop rules are pure functions of (queue, order, class);
+  no RNG, no timing dependence. Replay-safe.
+
+In one sentence: **the player never waits and never gets silently ignored; the AI never queues
+garbage; the queue never grows past 5.**
 
 ---
 
@@ -609,13 +722,30 @@ undetected zones with the same rules the player sees. It does not read player co
 
 - **Primary**: enemy `airfield` HP reaches 0 → that player **loses immediately**.
 - **Fallback (annihilation)**: a player loses if, for **30 contiguous sim-seconds**, they have (a) zero
-  alive or docked airframes, (b) an empty build queue, and (c) credits < 140 (cheapest buildable). The
-  counter resets the moment any condition breaks.
+  alive or docked airframes and (b) an empty build queue. The counter resets the moment any condition
+  breaks. *(QA ruling, phase 2 — condition (c), "credits < 140", is REMOVED: the always-on 12/s trickle
+  lifted any wallet above 140 within ~12 s, making the clause self-defeating and the fallback
+  unfirable as literally specified. Without (c) the fallback is still effectively irreversible — from
+  the moment the timer starts, trickle-accumulating 140 credits and building a drone squad takes
+  ~12 s + 24 s + 3 s > the 30 s window, and starting the build breaks condition (b), resetting the
+  timer. A player who is wiped and does not rebuild loses; the only "comeback" inside the window is to
+  actually rebuild, which is the intended behavior.)* — ruled after QA, phase 2.
+- **Precedence (RULING — QA phase 3, confirmed as intent)**: the airfield objective always resolves
+  first within a tick. If a player's airfield is destroyed on the very tick their 30-s annihilation
+  window would complete, the **airfield loss decides** — no tie-break against the fallback. Once any
+  airfield is down, the fallback is never evaluated at all (the match is over on that same tick), and
+  the opposing (surviving) player's own annihilation window is frozen and never fires. Rationale: the
+  fallback exists only to end airfield-ineligible stalemates; when a real win condition lands, it wins.
 - Simultaneous double-loss on the same tick (both airfields destroyed in one cross-strike) → **draw**.
 
 ### 10.2 Match flow
 
-1. **t = 0**: structures placed (§7.5), each side 400 credits, empty queues, no airborne units.
+1. **t = 0** *(amended per QA ruling, phase 2 — starter force KEPT)*: structures placed (§7.5), each
+   side 400 credits, empty build queues, and **one fresh drone squadron (12/12) per side, spawned
+   docked at its airfield pad with the standard 3 s takeoff delay** — i.e., strictly not airborne at
+   tick 0 (phase-1 contract honored), effectively on the ramp by t ≈ 3 s. This is the only pre-owned
+   airframe; everything else is built from the economy. The starter squadron counts as an airframe for
+   the annihilation check (docked counts, §10.1) and starts at full 12-drone strength.
 2. **Build-up (0–45 s)**: capture disabled, AI passive (still builds). This is the decided grace
    period; Easy's own larger grace stacks on top of this for its *offense*, not its build.
 3. **Open play (45 s+)**: zones capturable; AIs at war; matches are expected decisive between minutes
@@ -661,7 +791,7 @@ PlayerState { credits, buildQueue: BuildItem[], structures: {airfieldHp, aaBatte
 
 Entity {
   id, owner, kind, hp, pos {x,z}, heading, speed,
-  orderQueue: Order[], orderState, orderStateSince,
+  orderQueue: {order, cls: 'MANUAL' | 'AUTO', state}[], orderStateSince,  // state + class per entry (§8.8 ruling; `cls` enforces the 4-AUTO-slot cap)
   // squadron-only: aliveCount, carryDamage, formation
   // bomber-only: lastBombTick
   // detection-only (per-owner view): detectedUntilTick, lastSeen {pos, heading, aliveCount}

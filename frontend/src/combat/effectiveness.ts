@@ -41,6 +41,8 @@ const CLASS_BY_KIND: Record<EntityKind, TargetClass> = {
   awacs: 'SUPPORT',
   airfield: 'STRUCT',
   aaBattery: 'STRUCT',
+  radarStation: 'STRUCT',
+  supplyDepot: 'STRUCT',
 }
 
 export function targetClass(kind: EntityKind): TargetClass {

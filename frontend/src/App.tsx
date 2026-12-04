@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
-import { getAirframe, createMatch, step } from './combat'
-import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN } from './combat'
+import { getAirframe, createMatch, step, isStructure } from './combat'
+import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
 import { MOUSE, Vector3 } from 'three'
 import type { AirframeKind } from './combat'
 import type { Command, CommandKind, EntityKind, MatchState, PlayerId, Vec2 } from './combat'
@@ -25,6 +25,16 @@ interface UnitView {
   aliveCount: number
 }
 
+/** §7.2 zone ownership view (phase 2): ring/disc colored by owner + contested */
+interface ZoneView {
+  id: string
+  x: number
+  z: number
+  r: number
+  owner: PlayerId | null
+  contested: boolean
+}
+
 interface Rect {
   x0: number
   y0: number
@@ -33,7 +43,14 @@ interface Rect {
 }
 
 function cruiseAlt(kind: EntityKind): number {
-  return kind === 'airfield' || kind === 'aaBattery' ? 0 : getAirframe(kind as AirframeKind).cruiseAlt * ALT_SCALE
+  return isStructure(kind) ? 0 : getAirframe(kind as AirframeKind).cruiseAlt * ALT_SCALE
+}
+
+function zoneViews(state: MatchState): ZoneView[] {
+  return state.zones.map(z => {
+    const spec = ZONES.find(s => s.id === z.id)!
+    return { id: z.id, x: spec.x, z: spec.z, r: spec.r, owner: z.owner, contested: z.contested }
+  })
 }
 
 function buildView(state: MatchState): UnitView[] {
@@ -58,10 +75,12 @@ function SimLoop({
   state,
   pendingRef,
   onView,
+  onZones,
 }: {
   state: MatchState
   pendingRef: RefObject<Command[]>
   onView: (units: UnitView[]) => void
+  onZones: (zones: ZoneView[]) => void
 }) {
   const acc = useRef(0)
   useFrame((_, delta) => {
@@ -79,6 +98,7 @@ function SimLoop({
       }
     }
     onView(buildView(state))
+    onZones(zoneViews(state))
   })
   return null
 }
@@ -158,12 +178,64 @@ function Body({ kind, color, aliveCount }: { kind: EntityKind; color: string; al
           </mesh>
         </group>
       )
+    case 'radarStation':
+      return (
+        <group>
+          <mesh position={[0, 70, 0]}>
+            <coneGeometry args={[24, 140, 6]} />
+            {material}
+          </mesh>
+          <mesh position={[0, 120, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[40, 55, 6]} />
+            {material}
+          </mesh>
+        </group>
+      )
+    case 'supplyDepot':
+      return (
+        <group>
+          <mesh position={[0, 35, 0]}>
+            <boxGeometry args={[80, 70, 80]} />
+            {material}
+          </mesh>
+          <mesh position={[0, 90, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[30, 45, 8]} />
+            {material}
+          </mesh>
+        </group>
+      )
   }
 }
 
 const RING_RADIUS: Record<EntityKind, number> = {
   drone: 70, fighterJet: 70, helicopter: 70, stealthBomber: 90,
   interceptor: 70, awacs: 100, ewJammer: 60, airfield: 300, aaBattery: 70,
+  radarStation: 70, supplyDepot: 70,
+}
+
+/** §7.2/§7.4: ownership-colored rings; contested zones read yellow */
+function zoneColor(z: ZoneView): string {
+  if (z.contested) return '#e8d24b'
+  return z.owner === 0 ? '#41c4ff' : z.owner === 1 ? '#ff4b3e' : '#5a6a7a'
+}
+
+function ZonesView({ zones }: { zones: ZoneView[] }) {
+  return (
+    <group>
+      {zones.map(z => (
+        <group key={z.id}>
+          <mesh position={[z.x, 10, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[z.r - 14, z.r, 32]} />
+            <meshBasicMaterial color={zoneColor(z)} wireframe />
+          </mesh>
+          <mesh position={[z.x, 4, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[z.r, 32]} />
+            <meshBasicMaterial color={zoneColor(z)} wireframe transparent opacity={z.owner === null ? 0.06 : 0.16} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  )
 }
 
 function UnitMarker({ unit, selected }: { unit: UnitView; selected: boolean }) {
@@ -345,6 +417,7 @@ export default function App() {
   const [state] = useState(() => createMatch([1337, 24, 60, 5]))
   const pendingRef = useRef<Command[]>([])
   const [units, setUnits] = useState<UnitView[]>([])
+  const [zones, setZones] = useState<ZoneView[]>([])
   const [selected, setSelected] = useState<number[]>([])
   const [marquee, setMarquee] = useState<Rect | null>(null)
   const selectedSet = useMemo(() => new Set(selected), [selected])
@@ -361,7 +434,7 @@ export default function App() {
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }}>
         <color attach="background" args={['#060a12']} />
-        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} />
+        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} />
         <Grid
           infiniteGrid
           cellSize={100}
@@ -371,6 +444,7 @@ export default function App() {
           sectionColor="#2d6ca4"
         />
         <MapDecor />
+        <ZonesView zones={zones} />
         {units.map(u => (
           <UnitMarker key={u.id} unit={u} selected={selectedSet.has(u.id)} />
         ))}
