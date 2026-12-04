@@ -1,13 +1,14 @@
 import { AIRFRAME_STATS, type AirframeKind } from './airframes'
+import { strikeRunStep, tickBombs } from './bombing'
 import { applyCommand } from './commands'
+import { isAaSuppressed, isDetected, updateDetection } from './detection'
 import { multiplier, targetClass } from './effectiveness'
 import { tickAnnihilation, tickEconomy, tickZones } from './economy'
-import { alive, applyDamage, isSquadron, isStructure, popOrderEntry, pruneDead, spawnEntity, weaponOf } from './units'
-import { AA_POS, AIRFIELD_POS, DT, MAP_BOUNDS, ZONES, distance, losBlocked } from './world'
-import type { Command, Entity, EntityKind, MatchState, Vec2 } from './types'
+import { ARRIVE_EPS, brake, face, integrate, moveToPoint, steer } from './motion'
+import { alive, altitudeOf, applyDamage, isDocked, isSquadron, isStructure, popOrderEntry, pruneDead, spawnEntity, weaponOf } from './units'
+import { AA_POS, AIRFIELD_POS, DT, ZONES, distance, losBlocked } from './world'
+import type { Command, Entity, EntityKind, MatchState } from './types'
 
-const DEG2RAD = Math.PI / 180
-const ARRIVE_EPS = 10 // world units ("close enough to the ordered point")
 const IDLE_TRIGGER = 1.2 // §8.3: idle auto-defense trigger = 1.2 × weapon range
 const ENGAGE_DROP = 1.5 // engagement kept while a target stays within 1.5 × range
 const ENGAGE_DROP_TICKS = 30 // ...and only dropped after it has been gone for 3 s
@@ -15,6 +16,7 @@ const IDLE_LEASH = 200 // §8.3: idle engagements never pursue past their hold s
 const AUTO_EVADE = 600 // §4.2: unarmed types flee armed enemies inside this
 const TAIL_GUN_RANGE = 250 // §4.2: bomber tail gun
 const TAIL_GUN_TICKS = 30 // ...only at enemies that hit it within the last 3 s
+const RETREAT_PAD_R = 250 // §8.7: dock inside the airfield pad radius
 
 /**
  * @param seed — u32×4 per §11.1. Phase 1 consumes no randomness at all
@@ -32,6 +34,8 @@ export function createMatch(seed: [number, number, number, number]): MatchState 
     zones: ZONES.map(z => ({ id: z.id, owner: null, captureTicks: [0, 0], contested: false, holds: [false, false] })),
     nextEntityId: 1,
     events: [],
+    bombs: [],
+    wrecks: [],
     winner: null,
   }
   for (const player of [0, 1] as const) {
@@ -59,7 +63,8 @@ const PHASE1_START: readonly (readonly [AirframeKind, number, number])[] = [
   ['stealthBomber', 900, -1900],
 ]
 
-/** §4.1 fixed tick order: input → economy → orders/movement → damage → zones → win check */
+/** §4.1 fixed tick order: input → economy → orders/movement → detection →
+ * damage → bombs → zones → win check (§4.1 steps 1–9) */
 export function step(state: MatchState, commands: Command[]): MatchState {
   state.events = []
   for (const cmd of commands) applyCommand(state, cmd)
@@ -75,17 +80,21 @@ export function step(state: MatchState, commands: Command[]): MatchState {
     if (e && alive(e)) updateEntity(state, e)
   }
 
+  // §4.1 step 4: detection before the fire phase, so §4.2's "among detected
+  // enemies" and §5's gates read this tick's fresh graph
+  updateDetection(state)
+
   firePhase(state, ids)
 
-  // TODO(§4.1 step 7): bomb entities tick after the fire phase — a released
-  // bomb's blast can kill a unit that already fired this tick (§4.6 note). No
-  // bombs exist yet; ordering guard when bombing.ts lands.
+  // §4.1 step 7: bombs detonate after the fire phase (§4.6 note)
+  tickBombs(state)
 
   tickZones(state)
+  state.wrecks = state.wrecks.filter(w => w.untilTick > state.tick) // §5.6 expiry
   checkWinner(state)
   for (const id of ids) {
     const e = state.entities.get(id)
-    if (e) e.targetId = undefined // transient per tick; not serialized
+    if (e) e.targetId = undefined // transient per tick; serialized for replay stability
   }
   state.tick++
   return state
@@ -100,13 +109,19 @@ function sortedIds(state: MatchState): number[] {
 function updateEntity(state: MatchState, e: Entity): void {
   e.targetId = undefined
   if (isStructure(e.kind)) {
-    // §4.2: AA batteries always auto-target
+    // §4.2: AA batteries always auto-target; §5.4: a jammed battery fires nothing
     const weapon = weaponOf(e)
-    e.targetId = weapon ? bestTarget(state, e, weapon, weapon.range)?.id : undefined
+    e.targetId = weapon && !isAaSuppressed(state, e) ? bestTarget(state, e, weapon, weapon.range)?.id : undefined
     return
   }
 
-  // §6.2: docked at the pad until the takeoff delay expires, then fly out
+  // §6.2/§8.7: docked at the pad — build dock until the delay expires (then a
+  // rally fly-out), or a §8.7 retreat dock until a new order ends it
+  if (e.retreatDocked) {
+    e.orderState = 'DOCKED'
+    e.speed = 0
+    return
+  }
   if (e.dockedUntilTick !== undefined) {
     if (e.dockedUntilTick > state.tick) {
       e.orderState = 'DOCKED'
@@ -120,6 +135,24 @@ function updateEntity(state: MatchState, e: Entity): void {
   const weapon = weaponOf(e)
   const head = e.orderQueue[0] // §8.8: entries carry {order, cls, state}
   let order = head?.order ?? null
+
+  // §4.5/§8.5: the strike-run owns the bomber while its entry is the head
+  if (order?.kind === 'strikeRun') {
+    strikeRunStep(state, e, stats)
+    return
+  }
+
+  // §8.7 retreat: fly the own pad, dock, remain until a new order
+  if (order?.kind === 'retreat') {
+    e.orderState = 'RETREATING'
+    moveToPoint(e, AIRFIELD_POS[e.owner], stats)
+    if (distance(e.pos, AIRFIELD_POS[e.owner]) <= RETREAT_PAD_R) {
+      e.retreatDocked = true
+      popOrderEntry(e)
+      e.orderState = 'DOCKED'
+    }
+    return
+  }
 
   // §4.2 unarmed auto-evade. Phase-1 simplification: evasion overrides ordered
   // movement outright (route blending comes with §8.6's full order model).
@@ -135,11 +168,14 @@ function updateEntity(state: MatchState, e: Entity): void {
   let engage: Entity | null = null
   if (weapon) {
     const noAuto = e.kind === 'stealthBomber' // §4.2: bombers never auto-engage
-    // manual attack overrides auto-target while the target lives (§4.2)
+    // manual attack overrides auto-target while the target is live AND
+    // detected; if the ordered target drops out of detection, fall back to
+    // auto until re-acquired (§4.2 targeting)
     if (order?.kind === 'attack') {
       const t = state.entities.get(order.targetId)
-      if (t && alive(t)) engage = t
-      else popOrderEntry(e) // §8.3 target dead → pop; the next entry resumes its retained state
+      if (t && alive(t)) {
+        if (isDetected(t, e.owner, state.tick)) engage = t
+      } else popOrderEntry(e) // §8.3 target dead → pop; the next entry resumes its retained state
       order = e.orderQueue[0]?.order ?? null
     }
     if (!engage && e.orderState === 'ENGAGING' && !noAuto) {
@@ -217,7 +253,7 @@ function firePhase(state: MatchState, ids: number[]): void {
     const e = state.entities.get(id)
     if (!e || !alive(e)) continue // snapshot-valid shooters only (§4.6 step 2)
     const target = e.targetId != null ? state.entities.get(e.targetId) : undefined
-    registerShot(shots, e, target, weaponOf(e))
+    registerShot(state, shots, e, target, weaponOf(e))
     if (e.kind === 'stealthBomber') tailGunShot(state, shots, e)
   }
   // §4.6 step 3: accumulate in ascending shooter-id order — shots were
@@ -226,11 +262,14 @@ function firePhase(state: MatchState, ids: number[]): void {
   pruneDead(state) // §4.6 step 4: deaths resolve at phase end
 }
 
-/** §4.2 targeting gate against the (pre-phase) snapshot: range + unblocked LOS */
-function registerShot(shots: Shot[], e: Entity, target: Entity | undefined, weapon: { dps: number; range: number } | null): void {
+/** §4.2 targeting gate against the (pre-phase) snapshot: detected, in range,
+ * unblocked LOS, and structures never fire at docked airframes (§2.2). */
+function registerShot(state: MatchState, shots: Shot[], e: Entity, target: Entity | undefined, weapon: { dps: number; range: number } | null): void {
   if (!weapon || !target || !alive(target) || target.owner === e.owner) return
+  if (!isDetected(target, e.owner, state.tick)) return // §4.2: among detected enemies
+  if (isStructure(e.kind) && isDocked(target, state.tick)) return // §2.2 AA: non-docked only
   if (distance(e.pos, target.pos) > weapon.range) return
-  if (losBlocked(e.pos, target.pos, altOf(e), altOf(target))) return
+  if (losBlocked(e.pos, target.pos, altitudeOf(e), altitudeOf(target))) return
   // §4.3: a squadron's combat power is aliveCount × per-drone dps
   const dps = weapon.dps * (isSquadron(e) ? (e.aliveCount ?? 1) : 1)
   shots.push({ shooterId: e.id, target, dmg: dps * multiplier(e.kind, targetClass(target.kind)) * DT })
@@ -244,11 +283,12 @@ function tailGunShot(state: MatchState, shots: Shot[], e: Entity): void {
   const shooter = state.entities.get(hit.id)
   if (!shooter || !alive(shooter) || shooter.owner === e.owner) return
   if (distance(e.pos, shooter.pos) > TAIL_GUN_RANGE) return
-  if (losBlocked(e.pos, shooter.pos, altOf(e), altOf(shooter))) return
+  if (losBlocked(e.pos, shooter.pos, altitudeOf(e), altitudeOf(shooter))) return
   shots.push({ shooterId: e.id, target: shooter, dmg: AIRFRAME_STATS.stealthBomber.weaponDps * multiplier('stealthBomber', targetClass(shooter.kind)) * DT })
 }
 
-/** §4.2 auto-target: (dps × class mult) / targetHP, ties to lowest id */
+/** §4.2 auto-target: among DETECTED enemies, (dps × class mult) / targetHP,
+ * ties to lowest id. Structures additionally ignore docked airframes (§2.2). */
 function bestTarget(state: MatchState, e: Entity, weapon: { dps: number; range: number }, radius: number): Entity | null {
   let best: Entity | null = null
   let bestScore = -Infinity
@@ -257,10 +297,12 @@ function bestTarget(state: MatchState, e: Entity, weapon: { dps: number; range: 
   for (const id of sortedIds(state)) {
     const t = state.entities.get(id)
     if (!t || t.owner === e.owner || !alive(t)) continue
+    if (!isDetected(t, e.owner, state.tick)) continue // §4.2: detected enemies only
+    if (isStructure(e.kind) && isDocked(t, state.tick)) continue
     const mult = multiplier(e.kind, targetClass(t.kind))
     if (mult <= 0) continue // never "engage" something we can't hurt
     if (distance(e.pos, t.pos) > radius) continue
-    if (losBlocked(e.pos, t.pos, altOf(e), altOf(t))) continue
+    if (losBlocked(e.pos, t.pos, altitudeOf(e), altitudeOf(t))) continue
     const score = (baseDps * mult) / t.maxHp
     if (score > bestScore || (score === bestScore && (best === null || t.id < best.id))) {
       best = t
@@ -270,12 +312,14 @@ function bestTarget(state: MatchState, e: Entity, weapon: { dps: number; range: 
   return best
 }
 
+/** §4.2 (phase-1 form): only a DETECTED armed enemy triggers the evasion */
 function nearestArmedEnemy(state: MatchState, e: Entity, radius: number): Entity | null {
   let best: Entity | null = null
   let bestD = radius
   for (const id of sortedIds(state)) {
     const t = state.entities.get(id)
     if (!t || t.owner === e.owner || !alive(t) || !weaponOf(t)) continue
+    if (!isDetected(t, e.owner, state.tick)) continue
     const d = distance(e.pos, t.pos)
     if (d < bestD) {
       best = t
@@ -283,75 +327,6 @@ function nearestArmedEnemy(state: MatchState, e: Entity, radius: number): Entity
     }
   }
   return best
-}
-
-function altOf(e: Entity): number {
-  return isStructure(e.kind) ? 0 : AIRFRAME_STATS[e.kind as AirframeKind].cruiseAlt
-}
-
-// --- movement integrator (§4.1 step 3: heading turn-limited, speed × dt) ----
-
-function moveToPoint(e: Entity, point: Vec2, stats: (typeof AIRFRAME_STATS)[AirframeKind]): void {
-  const dx = point.x - e.pos.x
-  const dz = point.z - e.pos.z
-  const d = Math.sqrt(dx * dx + dz * dz)
-  // brake so the unit settles on the point instead of orbiting it
-  const brakeDist = (e.speed * e.speed) / (2 * stats.acceleration)
-  const desired = d <= brakeDist ? Math.sqrt(2 * stats.acceleration * d) : stats.maxSpeed
-  steer(e, dx, dz, desired, stats)
-  integrate(e)
-}
-
-function steer(e: Entity, dx: number, dz: number, desiredSpeed: number, stats: (typeof AIRFRAME_STATS)[AirframeKind]): void {
-  if (dx * dx + dz * dz > 1e-6) {
-    const maxTurn = stats.turnRate * DEG2RAD * DT
-    e.heading = turnToward(e.heading, Math.atan2(dz, dx), maxTurn)
-  }
-  const maxDelta = stats.acceleration * DT
-  const diff = Math.min(desiredSpeed, stats.maxSpeed) - e.speed
-  e.speed += diff > 0 ? Math.min(diff, maxDelta) : Math.max(diff, -maxDelta)
-}
-
-function face(e: Entity, point: Vec2, stats: (typeof AIRFRAME_STATS)[AirframeKind]): void {
-  brake(e, stats)
-  const dx = point.x - e.pos.x
-  const dz = point.z - e.pos.z
-  if (dx * dx + dz * dz > 1e-6) {
-    e.heading = turnToward(e.heading, Math.atan2(dz, dx), stats.turnRate * DEG2RAD * DT)
-  }
-}
-
-function brake(e: Entity, stats: (typeof AIRFRAME_STATS)[AirframeKind]): void {
-  const delta = stats.acceleration * DT
-  e.speed = e.speed <= delta ? 0 : e.speed - delta
-}
-
-function turnToward(current: number, target: number, maxTurn: number): number {
-  let diff = target - current
-  while (diff > Math.PI) diff -= 2 * Math.PI
-  while (diff < -Math.PI) diff += 2 * Math.PI
-  return current + Math.max(-maxTurn, Math.min(diff, maxTurn))
-}
-
-function integrate(e: Entity): void {
-  if (e.speed <= 0) {
-    e.speed = 0
-    return
-  }
-  const nx = e.pos.x + Math.cos(e.heading) * e.speed * DT
-  const nz = e.pos.z + Math.sin(e.heading) * e.speed * DT
-  e.pos = { x: nx, z: nz }
-  clampToBorders(e)
-}
-
-/** §7.1/§7.6: hard border — positions clamp, heading flips to the inward cardinal */
-function clampToBorders(e: Entity): void {
-  const b = MAP_BOUNDS
-  const x = Math.min(Math.max(e.pos.x, b.minX), b.maxX)
-  const z = Math.min(Math.max(e.pos.z, b.minZ), b.maxZ)
-  if (x !== e.pos.x) e.heading = e.pos.x > b.maxX ? Math.PI : 0
-  if (z !== e.pos.z) e.heading = e.pos.z > b.maxZ ? -Math.PI / 2 : Math.PI / 2
-  e.pos = { x, z }
 }
 
 // --- win conditions (§10.1) --------------------------------------------------
@@ -389,6 +364,8 @@ export function serializeState(state: MatchState): string {
     zones: state.zones,
     nextEntityId: state.nextEntityId,
     winner: state.winner,
+    bombs: state.bombs,
+    wrecks: state.wrecks,
     entities,
   })
 }

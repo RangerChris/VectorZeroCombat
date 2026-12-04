@@ -81,34 +81,42 @@ describe('sim (design.md §4/§11)', () => {
   })
 
   it('engages a declared target only inside weapon range (§4.2)', () => {
-    // Isolated duel so idle neighbors of the map layout can't join in
+    // Isolated duel so idle neighbors of the map layout can't join in. Fog era
+    // (phase 3): a manual attack requires a detected target, so the foe rides
+    // inside the fighter's 900 radar at 800 — still outside the 450 weapon.
     const duel = freshMatch()
-    const f = spawnEntity(duel, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: 0 } })
-    const foe = spawnEntity(duel, { owner: 1, kind: 'stealthBomber', pos: { x: 1200, z: 0 } })
+    const f = spawnEntity(duel, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: -350 } })
+    const foe = spawnEntity(duel, { owner: 1, kind: 'fighterJet', pos: { x: 800, z: -350 } })
+    step(duel, []) // fog: one detection pass so the freshly spawned foe is visible
     applyCommand(duel, { playerId: 0, kind: 'attack', unitIds: [f.id], targetId: foe.id })
-    for (let i = 0; i < 25; i++) step(duel, []) // ~2.5 s of closing: nothing hits from 1200 units away
-    expect(foe.hp).toBe(90)
+    for (let i = 0; i < 25; i++) step(duel, []) // ~2.5 s of closing: nothing hits from 800 units away
+    expect(foe.hp).toBe(130)
     for (let i = 25; i < 500; i++) step(duel, [])
-    // 30 dps × 0.8 vs STEALTH kills a 90 HP bomber shortly after closure
+    // 30 dps × 1.0 kills the 130 HP foe shortly after closure (mutual attrition aside)
     expect(duel.entities.has(foe.id)).toBe(false)
-    expect(f.orderQueue.length).toBe(0) // target resolved, order popped
+    // the target is resolved: either the order popped, or §4.6's mutual kill
+    // took the attacker down on the very same tick
+    expect(f.orderQueue.length === 0 || !duel.entities.has(f.id)).toBe(true)
   })
 
   it('stealth bombers never auto-engage (§4.2)', () => {
     const s = freshMatch()
-    const bomber = spawnEntity(s, { owner: 0, kind: 'stealthBomber', pos: { x: 0, z: 0 } })
-    const aa = spawnEntity(s, { owner: 1, kind: 'aaBattery', pos: { x: 500, z: 0 } })
+    const bomber = spawnEntity(s, { owner: 0, kind: 'stealthBomber', pos: { x: 460, z: -350 } })
+    const aa = spawnEntity(s, { owner: 1, kind: 'aaBattery', pos: { x: 0, z: -350 } })
+    // §5.2 exposure-rig: at the 0.3 baseline the AA only sees a bomber at 240,
+    // so park it inside the 0.6 exposure row (480) but outside tail-gun reach
+    bomber.exposedUntilTick = s.tick + 150 // "within 15 s of firing"
     for (let i = 0; i < 100; i++) step(s, [])
-    expect(bomber.hp).toBeLessThan(90) // AA auto-targeted it
-    expect(aa.hp).toBe(260) // ...and the bomber never fired back (no auto-engage, no tail gun at 500 m)
+    expect(bomber.hp).toBeLessThan(90) // AA auto-targeted the exposed bomber
+    expect(aa.hp).toBe(260) // ...and the bomber never fired back (no auto-engage, no tail gun at 460)
   })
 
   it('the tail gun returns fire at recent attackers within 250 m (§4.2)', () => {
     const s = freshMatch()
-    const bomber = spawnEntity(s, { owner: 0, kind: 'stealthBomber', pos: { x: 0, z: 0 } })
-    const foe = spawnEntity(s, { owner: 1, kind: 'fighterJet', pos: { x: 200, z: 0 } })
+    const bomber = spawnEntity(s, { owner: 0, kind: 'stealthBomber', pos: { x: 0, z: -350 } })
+    const foe = spawnEntity(s, { owner: 1, kind: 'fighterJet', pos: { x: 200, z: -350 } })
     for (let i = 0; i < 50; i++) step(s, [])
-    expect(bomber.hp).toBeLessThan(90) // foe engaged it
+    expect(bomber.hp).toBeLessThan(90) // foe engaged it (900 × 0.3 = 270 ≥ 200)
     expect(foe.hp).toBeLessThan(130) // tail gun answered (6 dps × 1.0)
     expect(distance(bomber.pos, foe.pos)).toBeLessThan(300) // nobody left the neighborhood
   })
@@ -117,8 +125,11 @@ describe('sim (design.md §4/§11)', () => {
     const s = freshMatch()
     const shooter = spawnEntity(s, { owner: 0, kind: 'interceptor', pos: { x: 600, z: -300 } })
     const target = spawnEntity(s, { owner: 1, kind: 'fighterJet', pos: { x: 1100, z: -1000 } }) // 860 m: in range, behind ridge T2
+    // Detection rig: LOS is blocked both ways on this axis, so the fog can never
+    // legitimately see the target — the fire-phase LOS gate is what is under test.
+    target.detectedBy = { 0: { untilTick: s.tick + 50, lastSeen: { pos: { x: 1100, z: -1000 }, heading: 0, aliveCount: 1 } } }
     applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [shooter.id], targetId: target.id })
-    for (let i = 0; i < 200; i++) step(s, [])
+    for (let i = 0; i < 60; i++) step(s, [])
     expect(target.hp).toBe(130)
     expect(shooter.hp).toBe(120)
     expect(shooter.orderState).toBe('ENGAGING')

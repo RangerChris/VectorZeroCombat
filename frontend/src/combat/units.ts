@@ -2,6 +2,11 @@ import { AIRFRAME_STATS, type AirframeKind } from './airframes'
 import { STRUCTURE_STATS } from './world'
 import type { Entity, EntityKind, MatchState, Order, OrderClass, PlayerId, StructureKind, Vec2 } from './types'
 
+/** cruise altitude lane (§7.1); 0 for structures — the §5.2 LOS endpoint height */
+export function altitudeOf(entity: Entity): number {
+  return isStructure(entity.kind) ? 0 : AIRFRAME_STATS[entity.kind as AirframeKind].cruiseAlt
+}
+
 export function isStructure(kind: EntityKind): kind is StructureKind {
   return (
     kind === 'airfield' || kind === 'aaBattery' || kind === 'radarStation' || kind === 'supplyDepot'
@@ -15,6 +20,11 @@ export function isSquadron(entity: Entity): boolean {
 
 export function alive(entity: Entity): boolean {
   return isSquadron(entity) ? (entity.aliveCount ?? 0) > 0 : entity.hp > 0
+}
+
+/** §2.2/§6.2/§8.7: on the pad — build dock (3 s) or a retreat dock (indefinite) */
+export function isDocked(entity: Entity, tick: number): boolean {
+  return (entity.dockedUntilTick !== undefined && entity.dockedUntilTick > tick) || entity.retreatDocked === true
 }
 
 export function baseHp(kind: EntityKind): number {
@@ -66,28 +76,47 @@ export function spawnEntity(state: MatchState, opts: SpawnOptions): Entity {
   return entity
 }
 
-/** §8.8: hold/retreat abort the in-progress order instead of waiting.
- * TODO(§8.7): `retreat` orders (and the released-bomb egress deference) arrive
- * with §8.7/§4.5; the interrupt mechanism applies to them the same way. */
+/** §8.8: hold/retreat abort the in-progress order instead of waiting — except a
+ * bomb already in flight after release (§8.8/§4.5): that egress cannot be
+ * aborted, and the interrupt takes effect the moment egress completes. */
 export const INTERRUPTING_ORDERS: ReadonlySet<string> = new Set(['hold', 'retreat'])
 /** §8.8: AUTO orders enter only while AUTO entries < 4 (else dropped, re-offered) */
 export const AUTO_QUEUE_CAP = 4
 /** §8.8: queue length caps at 5 — only reachable via manual front-insertion */
 export const QUEUE_MAX = 5
+/** §5.6: a discovered structure's wreck marker lingers 60 s */
+export const WRECK_TICKS = 600
+
+/** §8.8: an interrupting order arriving mid released-bomb egress waits behind it */
+function egressInFlight(entity: Entity): boolean {
+  return entity.orderQueue[0]?.order.kind === 'strikeRun' && entity.orderState === 'STRIKE_EGRESS'
+}
 
 /** §8.8 order-queue precedence:
  * - MANUAL non-interrupting: front-insert (position 0); the in-progress head is
  *   pushed back to position 1 with its orderState retained and resumes on return.
- * - MANUAL interrupting (hold/retreat): abort the in-progress order immediately.
- * - AUTO: append at the tail only while AUTO entries < 4, else dropped. */
+ * - MANUAL interrupting (hold/retreat): abort the in-progress order immediately
+ *   (unless it is a released-bomb egress — then slot in at position 1).
+ * - AUTO: append at the tail only while AUTO entries < 4, else dropped.
+ * A manual order also ends any docking (§6.2 "later orders supersede", §8.7). */
 export function enqueueOrder(entity: Entity, order: Order, cls: OrderClass): boolean {
   if (cls === 'AUTO') {
     if (entity.orderQueue.filter(e => e.cls === 'AUTO').length >= AUTO_QUEUE_CAP) return false
     entity.orderQueue.push({ order, cls })
     return true
   }
+  entity.retreatDocked = undefined
+  entity.dockedUntilTick = undefined
   if (INTERRUPTING_ORDERS.has(order.kind)) {
+    if (egressInFlight(entity)) {
+      // §8.8/§4.5: a released bomb's egress cannot be aborted — the interrupt
+      // slots in behind the egress and takes effect the moment it completes
+      entity.orderQueue.splice(1, 0, { order, cls })
+      while (entity.orderQueue.length > QUEUE_MAX) entity.orderQueue.pop()
+      return true
+    }
     entity.orderQueue.shift() // discarded, not pushed back (§8.8)
+    entity.strikeImpact = undefined
     entity.orderQueue.unshift({ order, cls })
     entity.orderState = 'IDLE'
     entity.engageAnchor = undefined
@@ -112,6 +141,7 @@ export function enqueueOrder(entity: Entity, order: Order, cls: OrderClass): boo
 export function popOrderEntry(entity: Entity): void {
   entity.orderQueue.shift()
   entity.engageAnchor = undefined
+  entity.strikeImpact = undefined
   const next = entity.orderQueue[0]
   if (!next) {
     entity.orderState = 'IDLE'
@@ -141,12 +171,26 @@ export function applyDamage(state: MatchState, target: Entity, dmg: number, atta
   return target.hp <= 0
 }
 
-/** §4.3: resolve deaths — removal + kill-log event */
+/** §4.3: resolve deaths — removal + kill-log event (+ §5.6 wreck for discovered structures) */
 export function pruneDead(state: MatchState): void {
   for (const id of [...state.entities.keys()].sort((a, b) => a - b)) {
     const e = state.entities.get(id)
     if (!e || alive(e)) continue
     state.entities.delete(id)
     state.events.push({ type: 'entityDestroyed', tick: state.tick, id, kind: e.kind, owner: e.owner })
+    if (isStructure(e.kind)) {
+      state.wrecks.push({
+        id,
+        owner: e.owner,
+        kind: e.kind,
+        pos: { x: e.pos.x, z: e.pos.z },
+        untilTick: state.tick + WRECK_TICKS,
+        // the owner always knows its own loss; the other side only if it had detected the structure
+        seenBy: [
+          e.owner === 0 || e.detectedBy?.[0] !== undefined,
+          e.owner === 1 || e.detectedBy?.[1] !== undefined,
+        ] as [boolean, boolean],
+      })
+    }
   }
 }

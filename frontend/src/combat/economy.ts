@@ -114,11 +114,16 @@ function spawnCompleted(state: MatchState, owner: PlayerId, kind: BuildKind): vo
   enqueueOrder(built, { kind: 'move', point: rallyPoint(owner) }, 'AUTO')
 }
 
-/** Presence test (§7.4): ≥1 alive, airborne (not docked) unit inside the zone */
+/** Presence test (§7.4): ≥1 alive, airborne, non-docked, non-ghost unit inside
+ * the zone. Ghosts are a per-player *view* concept (visibility filtering in
+ * detection.ts): a player's own units are never ghosts for that player, so the
+ * conservative reading — ghosts cannot hold zones — is true by construction
+ * here: only real, airborne, non-docked entities can satisfy the test. */
 function holder(state: MatchState, owner: PlayerId, spec: ZoneSpec): boolean {
   for (const e of state.entities.values()) {
     if (e.owner !== owner || isStructure(e.kind)) continue
     if (e.dockedUntilTick !== undefined && e.dockedUntilTick > state.tick) continue
+    if (e.retreatDocked) continue
     if (distance(e.pos, spec) <= spec.r) return true
   }
   return false

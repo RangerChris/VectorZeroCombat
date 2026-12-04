@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
-import { getAirframe, createMatch, step, isStructure } from './combat'
+import { getAirframe, createMatch, step, isStructure, visibleStateFor } from './combat'
 import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
 import { MOUSE, Vector3 } from 'three'
 import type { AirframeKind } from './combat'
-import type { Command, CommandKind, EntityKind, MatchState, PlayerId, Vec2 } from './combat'
+import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
 
 // R3F layer: consumes simulation state only (§11.5) — every rule lives in
 // src/combat. Wireframe/vector primitives only, no textures.
@@ -23,6 +23,13 @@ interface UnitView {
   z: number
   heading: number
   aliveCount: number
+  formation?: Formation
+  ghost: boolean // §5.6 GHOST: semi-transparent stale position, no interaction
+}
+
+interface BombView {
+  x: number
+  z: number
 }
 
 /** §7.2 zone ownership view (phase 2): ring/disc colored by owner + contested */
@@ -53,22 +60,7 @@ function zoneViews(state: MatchState): ZoneView[] {
   })
 }
 
-function buildView(state: MatchState): UnitView[] {
-  const units: UnitView[] = []
-  for (const e of state.entities.values()) {
-    units.push({
-      id: e.id,
-      owner: e.owner,
-      kind: e.kind,
-      x: e.pos.x,
-      y: cruiseAlt(e.kind),
-      z: e.pos.z,
-      heading: e.heading,
-      aliveCount: e.aliveCount ?? 0,
-    })
-  }
-  return units
-}
+
 
 /** Runs the fixed 10 Hz sim step from inside the rAF loop (§11.5) */
 function SimLoop({
@@ -76,11 +68,15 @@ function SimLoop({
   pendingRef,
   onView,
   onZones,
+  onWrecks,
+  onBombs,
 }: {
   state: MatchState
   pendingRef: RefObject<Command[]>
   onView: (units: UnitView[]) => void
   onZones: (zones: ZoneView[]) => void
+  onWrecks: (wrecks: WreckView[]) => void
+  onBombs: (bombs: BombView[]) => void
 }) {
   const acc = useRef(0)
   useFrame((_, delta) => {
@@ -97,7 +93,21 @@ function SimLoop({
         acc.current -= DT
       }
     }
-    onView(buildView(state))
+    const view = visibleStateFor(state, 0)
+    onView(view.entities.map(v => ({
+      id: v.id,
+      owner: v.owner,
+      kind: v.kind,
+      x: v.pos.x,
+      y: cruiseAlt(v.kind),
+      z: v.pos.z,
+      heading: v.heading,
+      aliveCount: v.aliveCount ?? 0,
+      formation: v.formation,
+      ghost: v.visibility === 'GHOST',
+    })))
+    onWrecks(view.wrecks)
+    onBombs(state.bombs.filter(b => b.visibleTo[0]).map(b => ({ x: b.pos.x, z: b.pos.z })))
     onZones(zoneViews(state))
   })
   return null
@@ -105,23 +115,48 @@ function SimLoop({
 
 // --- visuals ---------------------------------------------------------------
 
-const DRONE_OFFSETS: readonly [number, number][] = [
-  [0, 0],
-  [50, -45], [50, 45],
-  [100, -90], [100, 0], [100, 90],
-  [150, -135], [150, -45], [150, 45], [150, 135],
-  [200, -90], [200, 90],
-]
+const SPACING = 45 // §8.4 formation spacing
 
-function Body({ kind, color, aliveCount }: { kind: EntityKind; color: string; aliveCount: number }) {
-  const material = <meshBasicMaterial color={color} wireframe />
+/** §8.4 drone-slot geometry per formation: local frame, forward = +X, so slots
+ * trail at negative X. Slot 0 is the leader; dead slots render as gaps. */
+function droneOffsets(formation: Formation, aliveCount: number): readonly (readonly [number, number])[] {
+  const seats: [number, number][] = []
+  if (formation === 'ball') {
+    // clumped disc around the leader (§8.4: defensive AA bait)
+    for (let i = 1; i < 12; i++) {
+      const ring = i <= 5 ? 30 : 60
+      const step = i <= 5 ? 5 : 6
+      const angle = ((i - (i <= 5 ? 1 : 6)) / step) * 2 * Math.PI
+      seats.push([-Math.cos(angle) * ring, Math.sin(angle) * ring])
+    }
+  } else if (formation === 'line') {
+    // 4 columns × 3 rows abreast
+    for (let x = SPACING; seats.length < 11; x += SPACING) {
+      for (const z of [-SPACING, 0, SPACING]) {
+        if (seats.length < 11) seats.push([-x, z])
+      }
+    }
+  } else if (formation === 'echelon') {
+    // stair-step single diagonal
+    for (let i = 1; i < 12; i++) seats.push([-SPACING * i, SPACING * i])
+  } else {
+    // wedge: V of 5-4-3 behind the leader
+    for (const z of [-90, -45, 45, 90]) seats.push([-SPACING, z])
+    for (const z of [-67.5, -22.5, 22.5, 67.5]) seats.push([-2 * SPACING, z])
+    for (const z of [-45, 0, 45]) seats.push([-3 * SPACING, z])
+  }
+  return [[0, 0] as const, ...seats].slice(0, Math.max(0, aliveCount))
+}
+
+function Body({ kind, color, aliveCount, formation, ghost = false }: { kind: EntityKind; color: string; aliveCount: number; formation?: Formation; ghost?: boolean }) {
+  const material = <meshBasicMaterial color={color} wireframe transparent opacity={ghost ? 0.3 : 1} />
   switch (kind) {
     case 'drone':
       return (
         <group>
-          {DRONE_OFFSETS.slice(0, aliveCount).map(([behind, lateral], i) => (
+          {droneOffsets(formation ?? 'wedge', aliveCount).map(([behind, lateral], i) => (
             // offset local frame: forward = +X, so slots trail at negative X
-            <mesh key={i} position={[-behind, 0, lateral]}>
+            <mesh key={i} position={[behind, 0, lateral]}>
               <octahedronGeometry args={[i === 0 ? 28 : 16]} />
               {material}
             </mesh>
@@ -242,7 +277,7 @@ function UnitMarker({ unit, selected }: { unit: UnitView; selected: boolean }) {
   return (
     <group>
       <group position={[unit.x, unit.y, unit.z]} rotation={[0, -unit.heading, 0]}>
-        <Body kind={unit.kind} color={SIDE_COLORS[unit.owner]} aliveCount={unit.aliveCount} />
+        <Body kind={unit.kind} color={unit.ghost ? '#6f8199' : SIDE_COLORS[unit.owner]} aliveCount={unit.aliveCount} formation={unit.formation} ghost={unit.ghost} />
       </group>
       {selected && (
         <mesh position={[unit.x, 2, unit.z]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -250,6 +285,33 @@ function UnitMarker({ unit, selected }: { unit: UnitView; selected: boolean }) {
           <meshBasicMaterial color="#f4f8ff" wireframe />
         </mesh>
       )}
+    </group>
+  )
+}
+
+/** §5.6 wreck markers: dimmed, 60 s then gone (sim prunes by untilTick) */
+function WrecksView({ wrecks }: { wrecks: WreckView[] }) {
+  return (
+    <group>
+      {wrecks.map(w => (
+        <mesh key={w.id} position={[w.pos.x, 20, w.pos.z]}>
+          <boxGeometry args={[70, 40, 70]} />
+          <meshBasicMaterial color={SIDE_COLORS[w.owner]} wireframe transparent opacity={0.25} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+function BombsView({ bombs }: { bombs: BombView[] }) {
+  return (
+    <group>
+      {bombs.map((b, i) => (
+        <mesh key={i} position={[b.x, 500, b.z]}>
+          <octahedronGeometry args={[18]} />
+          <meshBasicMaterial color="#ffd166" wireframe />
+        </mesh>
+      ))}
     </group>
   )
 }
@@ -417,13 +479,15 @@ export default function App() {
   const [state] = useState(() => createMatch([1337, 24, 60, 5]))
   const pendingRef = useRef<Command[]>([])
   const [units, setUnits] = useState<UnitView[]>([])
+  const [wrecks, setWrecks] = useState<WreckView[]>([])
+  const [bombs, setBombs] = useState<BombView[]>([])
   const [zones, setZones] = useState<ZoneView[]>([])
   const [selected, setSelected] = useState<number[]>([])
   const [marquee, setMarquee] = useState<Rect | null>(null)
   const selectedSet = useMemo(() => new Set(selected), [selected])
 
   const handleOrder = (kind: CommandKind, payload: { point?: Vec2; targetId?: number }) => {
-    const own = units.filter(u => selectedSet.has(u.id) && u.owner === 0).map(u => u.id)
+    const own = units.filter(u => selectedSet.has(u.id) && u.owner === 0 && !u.ghost).map(u => u.id)
     if (own.length === 0) return
     pendingRef.current.push({ playerId: 0, kind, unitIds: own, ...payload })
   }
@@ -434,7 +498,7 @@ export default function App() {
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }}>
         <color attach="background" args={['#060a12']} />
-        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} />
+        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} onWrecks={setWrecks} onBombs={setBombs} />
         <Grid
           infiniteGrid
           cellSize={100}
@@ -445,10 +509,12 @@ export default function App() {
         />
         <MapDecor />
         <ZonesView zones={zones} />
+        <WrecksView wrecks={wrecks} />
+        <BombsView bombs={bombs} />
         {units.map(u => (
           <UnitMarker key={u.id} unit={u} selected={selectedSet.has(u.id)} />
         ))}
-        <Interaction units={units} onSelect={setSelected} onOrder={handleOrder} onMarquee={setMarquee} />
+        <Interaction units={units.filter(u => !u.ghost)} onSelect={setSelected} onOrder={handleOrder} onMarquee={setMarquee} />
         <Controls />
       </Canvas>
       {marquee && (

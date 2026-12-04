@@ -11,15 +11,24 @@ export type EntityKind = AirframeKind | StructureKind
 export type BuildKind = AirframeKind | Exclude<StructureKind, 'airfield'>
 export type PlayerId = 0 | 1 // 0 = user (Blue), 1 = AI (Red)
 export type Formation = 'wedge' | 'line' | 'echelon' | 'ball'
-export type CommandKind = 'move' | 'attackMove' | 'attack' | 'hold' | 'build'
+export type CommandKind = 'move' | 'attackMove' | 'attack' | 'hold' | 'build' | 'retreat' | 'strikeRun' | 'setFormation'
 
 export type Order =
   | { kind: 'move'; point: Vec2 }
   | { kind: 'attackMove'; point: Vec2 }
   | { kind: 'attack'; targetId: number }
   | { kind: 'hold' }
+  | { kind: 'retreat' }
+  | { kind: 'strikeRun'; targetId?: number; point?: Vec2 } // §4.5: structure target or a point
 
-export type OrderState = 'IDLE' | 'MOVING' | 'ENGAGING' | 'DOCKED'
+export type OrderState =
+  | 'IDLE'
+  | 'MOVING'
+  | 'ENGAGING'
+  | 'STRIKE_INGRESS'
+  | 'STRIKE_EGRESS'
+  | 'RETREATING'
+  | 'DOCKED'
 
 /** §8.8: every order is player-issued (MANUAL) or sim-generated (AUTO) */
 export type OrderClass = 'MANUAL' | 'AUTO'
@@ -58,6 +67,53 @@ export interface Entity {
   engageAnchor?: Vec2
   // §6.2: units dock at the airfield pad for 3 s before flying out
   dockedUntilTick?: number
+  // §8.7: docked indefinitely by a retreat until a new manual order arrives
+  retreatDocked?: boolean
+  // bomber-only (§4.5)
+  /** sim tick of the last bomb release (10 s cooldown floor between releases) */
+  lastBombTick?: number
+  /** §4.5: firing the bomb exposes the bomber 15 s at 60 % signature */
+  exposedUntilTick?: number
+  /** resolved impact point of the active strike run (cleared when the run ends) */
+  strikeImpact?: Vec2
+  // detection-only (§5, per-detecting-player view, §11.2): entries exist only
+  // for the *enemy* players that have detected this entity at least once
+  detectedBy?: { 0?: DetectedInfo; 1?: DetectedInfo }
+}
+
+/** §5.6: snapshot taken at the moment detection lapsed; the ghost stays until
+ * the entity is re-detected (refreshes it) or dies — stale intel is kept */
+export interface LastSeen {
+  pos: Vec2
+  heading: number
+  aliveCount: number
+}
+
+export interface DetectedInfo {
+  /** detection stays live through this tick; after it the entity is a ghost */
+  untilTick: number
+  lastSeen: LastSeen
+}
+
+/** §4.1 step 7 bomb entity: 60 u/s along the release heading toward the impact */
+export interface Bomb {
+  owner: PlayerId
+  pos: Vec2
+  heading: number
+  impact: Vec2
+  bomberId: number
+  /** per-player render/sim visibility, stamped from the bomber's live state */
+  visibleTo: [boolean, boolean]
+}
+
+/** §5.6: a discovered structure leaves a dimmed wreck marker for 60 s */
+export interface Wreck {
+  id: number
+  owner: PlayerId
+  kind: StructureKind
+  pos: Vec2
+  untilTick: number
+  seenBy: [boolean, boolean]
 }
 
 /** One airfield queue entry (§6.2); progress kept in integer ticks for exactness */
@@ -95,6 +151,8 @@ export interface Command {
   targetId?: number
   /** build-only payload (§8.1: a base action, not an entity order) */
   buildKind?: BuildKind
+  /** setFormation payload (§8.4) */
+  formation?: Formation
 }
 
 export type SimEvent =
@@ -110,5 +168,33 @@ export interface MatchState {
   nextEntityId: number
   /** this tick's events (kill log); cleared at the start of each step */
   events: SimEvent[]
+  /** §4.1 step 7: in-flight bombs (empty most ticks) */
+  bombs: Bomb[]
+  /** §5.6 wreck markers from destroyed structures that someone had discovered */
+  wrecks: Wreck[]
   winner: PlayerId | 'draw' | null
+}
+
+/** §11.2 filtered per-player view: rendering and the phase-4 AI read ONLY this
+ * for the enemy side. VISIBLE = live data; GHOST = last-seen data; HIDDEN = omitted. */
+export interface ViewEntity {
+  id: number
+  owner: PlayerId
+  kind: EntityKind
+  pos: Vec2
+  heading: number
+  /** live only (ghosts carry position/strength, not hp, §5.6) */
+  hp?: number
+  aliveCount?: number
+  /** live only (§8.4, for rendering the squadron's slot geometry) */
+  formation?: Formation
+  visibility: 'VISIBLE' | 'GHOST'
+}
+
+/** A discovered structure wreck in a player's view (§5.6) */
+export interface WreckView {
+  id: number
+  owner: PlayerId
+  kind: StructureKind
+  pos: Vec2
 }

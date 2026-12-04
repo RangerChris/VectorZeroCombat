@@ -57,3 +57,22 @@ export function damage(attacker: EntityKind, target: TargetClass): number {
   const mult = multiplier(attacker, target)
   return attacker in BASE_DPS ? BASE_DPS[attacker as WeaponRow] * mult : 0
 }
+
+/** §3 stealthBomber bomb row (base 380/pass; one bomb per run, §4.5). The
+ * STEALTH cell is "n/a" — a blast never reaches its own launcher (release at
+ * 300 m vs 160 m blast), modeled as no effect. */
+export const BOMB_DAMAGE = 380
+
+const BOMB_MULTS: Record<TargetClass, number> = {
+  LIGHT: 1.2,
+  FIGHTER: 0.7,
+  HELI: 0.9,
+  STEALTH: 0,
+  ITC: 0.8,
+  SUPPORT: 1.6,
+  STRUCT: 2.0,
+}
+
+export function bombDamage(target: TargetClass): number {
+  return BOMB_DAMAGE * BOMB_MULTS[target]
+}

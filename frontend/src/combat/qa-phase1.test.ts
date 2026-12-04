@@ -92,9 +92,13 @@ describe('phase-1 QA: units §4.3 edge cases', () => {
   it('squadron combat power scales with aliveCount (§4.3)', () => {
     const fight = (aliveAtStart: number): number => {
       const s = isolated()
+      // §5.7 aura assist: drones (sight 350, radar 0) only see the airfield at
+      // 500 through a friendly AWACS within 1500
+      spawnKinds(s, 0, 'awacs', { x: 1000, z: -1200 })
       const airfield = spawnKinds(s, 1, 'airfield', { x: 1500, z: 0 })
       const sq = spawnKinds(s, 0, 'drone', { x: 1000, z: 0 })
       if (aliveAtStart < 12) applyDamage(s, sq, (12 - aliveAtStart) * 20, 1)
+      step(s, []) // fog: one detection pass so the freshly spawned airfield is visible
       applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [sq.id], targetId: airfield.id })
       run(s, 300)
       const dealt = 1800 - airfield.hp
@@ -112,33 +116,35 @@ describe('phase-1 QA: units §4.3 edge cases', () => {
 describe('phase-1 QA: combat resolution boundaries §4.1/§4.2', () => {
   it('AA damages a target standing at exactly weapon range (750)', () => {
     const s = isolated()
-    spawnKinds(s, 0, 'aaBattery', { x: 0, z: 0 })
-    const f = spawnKinds(s, 1, 'fighterJet', { x: 750, z: 0 })
+    // fog era: park the battery outside cloud C3 (the (0,0) center is inside it)
+    spawnKinds(s, 0, 'aaBattery', { x: 0, z: -350 })
+    const f = spawnKinds(s, 1, 'fighterJet', { x: 750, z: -350 })
     run(s, 30)
     expect(f.hp).toBeLessThan(130)
   })
 
   it('AA cannot reach 750.1 — the strict `d > range` boundary', () => {
     const s = isolated()
-    spawnKinds(s, 0, 'aaBattery', { x: 0, z: 0 })
-    const f = spawnKinds(s, 1, 'fighterJet', { x: 750.1, z: 0 })
+    // fog era: park the battery outside cloud C3 (the (0,0) center is inside it)
+    spawnKinds(s, 0, 'aaBattery', { x: 0, z: -350 })
+    const f = spawnKinds(s, 1, 'fighterJet', { x: 750.1, z: -350 })
     run(s, 100)
     expect(f.hp, `hp after 100 ticks: ${f.hp}`).toBe(130)
   })
 
   it('AA never engages a structure it cannot hurt (mult 0 gate)', () => {
     const s = isolated()
-    spawnKinds(s, 0, 'aaBattery', { x: 0, z: 0 })
-    const airfield = spawnKinds(s, 1, 'airfield', { x: 600, z: 0 })
+    spawnKinds(s, 0, 'aaBattery', { x: 0, z: -350 })
+    const airfield = spawnKinds(s, 1, 'airfield', { x: 600, z: -350 })
     run(s, 100)
     expect(airfield.hp).toBe(1800)
   })
 
   it('auto-target ties resolve to the lowest entity id (§4.2)', () => {
     const s = isolated()
-    const near = spawnKinds(s, 1, 'interceptor', { x: 0, z: -740 })
-    const far = spawnKinds(s, 1, 'interceptor', { x: 0, z: 740 })
-    spawnKinds(s, 0, 'aaBattery', { x: 0, z: 0 })
+    const near = spawnKinds(s, 1, 'interceptor', { x: -740, z: -350 })
+    const far = spawnKinds(s, 1, 'interceptor', { x: 740, z: -350 })
+    spawnKinds(s, 0, 'aaBattery', { x: 0, z: -350 })
     run(s, 30) // 30 ticks keeps the lower-id interceptor alive so the pairing stays 1:1
     expect(near.id).toBeLessThan(far.id)
     expect(near.hp, `near=${near.hp}`).toBeLessThan(120) // AA chose the lower id
@@ -147,10 +153,10 @@ describe('phase-1 QA: combat resolution boundaries §4.1/§4.2', () => {
 
   it('[documents intra-tick order] a dying unit still lands its own last shot', () => {
     const s = isolated()
-    const a = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
-    const b = spawnKinds(s, 1, 'fighterJet', { x: 300, z: 0 })
+    const a = spawnKinds(s, 0, 'fighterJet', { x: 0, z: -350 })
+    const b = spawnKinds(s, 1, 'fighterJet', { x: 300, z: -350 })
     applyDamage(s, a, 128, 1) // A is one tick from dead
-    run(s, 1)
+    run(s, 2) // targeting needs last-tick detection, so the mutual exchange fires on tick 2
     expect(s.entities.has(a.id)).toBe(false) // A died this tick…
     expect(b.hp).toBeLessThan(130) // …but its outgoing fire for that tick had already landed
   })
@@ -161,8 +167,8 @@ describe('phase-1 QA: combat resolution boundaries §4.1/§4.2', () => {
   // fighters kill each other on the SAME tick.
   it('§4.6: symmetric duel resolves as a mutual kill on the same tick', () => {
     const s = isolated()
-    const a = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
-    const b = spawnKinds(s, 1, 'fighterJet', { x: 300, z: 0 })
+    const a = spawnKinds(s, 0, 'fighterJet', { x: 0, z: -350 })
+    const b = spawnKinds(s, 1, 'fighterJet', { x: 300, z: -350 })
     let deathTick = -1
     let deathEvents = 0
     for (let t = 0; t < 200 && deathEvents === 0; t++) {
@@ -184,9 +190,9 @@ describe('phase-1 QA: combat resolution boundaries §4.1/§4.2', () => {
     // the squadron must eat the fire. 30 ticks: squadron not yet dead (240 HP at
     // 6.46/tick dies ~tick 38), so the fighter must be untouched.
     const s = isolated()
-    const fighter = spawnKinds(s, 1, 'fighterJet', { x: 700, z: 0 })
-    const sq = spawnKinds(s, 1, 'drone', { x: -700, z: 0 })
-    spawnKinds(s, 0, 'aaBattery', { x: 0, z: 0 })
+    const fighter = spawnKinds(s, 1, 'fighterJet', { x: 700, z: -350 })
+    const sq = spawnKinds(s, 1, 'drone', { x: -700, z: -350 })
+    spawnKinds(s, 0, 'aaBattery', { x: 0, z: -350 })
     run(s, 30)
     expect(sq.aliveCount ?? 0, 'squadron was focused first').toBeLessThan(12)
     expect(fighter.hp, `fighter hp=${fighter.hp}`).toBe(130)
@@ -212,8 +218,9 @@ describe('phase-1 QA: orders §8.2/§8.3', () => {
 
   it('attack order resolved by a kill: popped without a stray engagement (§8.3)', () => {
     const s = isolated()
-    const f = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
-    const foe = spawnKinds(s, 1, 'fighterJet', { x: 1200, z: 0 })
+    const f = spawnKinds(s, 0, 'fighterJet', { x: 0, z: -350 })
+    const foe = spawnKinds(s, 1, 'fighterJet', { x: 850, z: -350 }) // inside the 900 radar: a valid lock (§4.2)
+    step(s, []) // fog: one detection pass so the freshly spawned foe is visible
     applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [f.id], targetId: foe.id })
     applyDamage(s, foe, 999, 1)
     s.entities.delete(foe.id)
@@ -227,8 +234,9 @@ describe('phase-1 QA: orders §8.2/§8.3', () => {
   // pushes the length to 5 — at which point the oldest TAIL entry drops.
   it('manual front-insertion retains the in-progress order; overflow drops the oldest tail (§8.8)', () => {
     const s = isolated()
-    const f = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
-    const foe = spawnKinds(s, 1, 'fighterJet', { x: -2000, z: 0 })
+    const f = spawnKinds(s, 0, 'fighterJet', { x: 0, z: -350 })
+    const foe = spawnKinds(s, 1, 'fighterJet', { x: -760, z: -350 }) // inside the 900 radar, clear of cloud C1 (§4.2)
+    step(s, []) // fog: one detection pass so the freshly spawned foe is visible
     applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [f.id], targetId: foe.id })
     for (let i = 0; i < 4; i++) {
       applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 100 + i, z: 0 } })
@@ -268,20 +276,21 @@ describe('phase-1 QA: orders §8.2/§8.3', () => {
 
   it('hold engages nearby enemies but never pursues past the 200 m leash (§8.3)', () => {
     const s = isolated()
-    const holder = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
-    const runner = spawnKinds(s, 1, 'fighterJet', { x: 400, z: 0 })
+    const holder = spawnKinds(s, 0, 'fighterJet', { x: 0, z: -350 })
+    const runner = spawnKinds(s, 1, 'fighterJet', { x: 400, z: -350 })
     applyCommand(s, { playerId: 0, kind: 'hold', unitIds: [holder.id] })
-    applyCommand(s, { playerId: 1, kind: 'move', unitIds: [runner.id], point: { x: -3000, z: 0 } })
+    applyCommand(s, { playerId: 1, kind: 'move', unitIds: [runner.id], point: { x: -3000, z: -350 } })
     run(s, 240)
-    expect(distance(holder.pos, { x: 0, z: 0 }), `wandered ${distance(holder.pos, { x: 0, z: 0 })}`).toBeLessThan(260)
+    expect(distance(holder.pos, { x: 0, z: -350 }), `wandered ${distance(holder.pos, { x: 0, z: -350 })}`).toBeLessThan(260)
     expect(holder.orderState).toBe('IDLE') // target fled beyond 1.5× range → dropped
   })
 
   it('an idle unit engages an intruder, then returns to IDLE (§8.3 auto-defense)', () => {
     const s = isolated()
+    // fog era: guard's detection shrinks to 450 inside C3, so the pass rides at 400
     const guard = spawnKinds(s, 0, 'fighterJet', { x: 0, z: 0 })
-    const pass = spawnKinds(s, 1, 'fighterJet', { x: 500, z: -5000 })
-    applyCommand(s, { playerId: 1, kind: 'move', unitIds: [pass.id], point: { x: 500, z: 5000 } })
+    const pass = spawnKinds(s, 1, 'fighterJet', { x: 400, z: -5000 })
+    applyCommand(s, { playerId: 1, kind: 'move', unitIds: [pass.id], point: { x: 400, z: 5000 } })
     run(s, 400)
     expect(s.entities.has(pass.id) || guard.hp < 130).toBe(true) // it fought
     if (s.entities.has(pass.id)) {
@@ -291,12 +300,16 @@ describe('phase-1 QA: orders §8.2/§8.3', () => {
 
   it('unarmed types auto-evade an armed enemy inside 600 (§4.2 phase-1 form)', () => {
     const s = isolated()
-    const jammer = spawnKinds(s, 0, 'ewJammer', { x: 0, z: 0 })
-    spawnKinds(s, 1, 'fighterJet', { x: 580, z: 0 })
+    const jammer = spawnKinds(s, 0, 'ewJammer', { x: 0, z: -350 })
+    // §4.2 + fog: the jammer flees only a DETECTED armed enemy — 570 is inside
+    // its 400 sight yet outside the fighter's 540 idle-defense trigger, so it
+    // bolts before any engagement starts
+    const fighter = spawnKinds(s, 1, 'fighterJet', { x: 570, z: -350 })
     run(s, 60)
     // phase-1: evasion replaces ordered movement entirely; it flees the threat axis
-    expect(distance(jammer.pos, { x: 580, z: 0 })).toBeGreaterThan(580)
+    expect(distance(jammer.pos, { x: 570, z: -350 })).toBeGreaterThan(570)
     expect(jammer.pos.x).toBeLessThan(0)
+    void fighter
   })
 
   // DEFECT D4 (characterization, then flag): duplicate ids in one command batch
@@ -322,6 +335,19 @@ describe('phase-1 QA: world & borders §7', () => {
     expect(distance(f.pos, { x: 3000, z: 2000 })).toBeLessThan(15)
     expect(f.orderState).toBe('IDLE')
     expect(f.orderQueue.length).toBe(0)
+  })
+
+  it('border clamp: a unit pressed against the north edge never leaves the rect (mirrored, §7.1)', () => {
+    const s = isolated()
+    const f = spawnKinds(s, 0, 'fighterJet', { x: 1000, z: -1800 })
+    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 1000, z: 9999 } })
+    let maxZ = -Number.POSITIVE_INFINITY
+    for (let t = 0; t < 400; t++) {
+      step(s, [])
+      maxZ = Math.max(maxZ, f.pos.z)
+    }
+    expect(maxZ).toBeLessThanOrEqual(2000) // hard border every tick
+    expect(f.pos.z, `settled at ${f.pos.z}`).toBeGreaterThan(1990) // parked at the clamp
   })
 
   it('border clamp: a unit pressed against the east edge never leaves the rect', () => {

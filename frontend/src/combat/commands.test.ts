@@ -49,7 +49,8 @@ describe('commands (design.md §8.1/§8.2)', () => {
     expect(applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [f.id], targetId: 999_999 })).toBe(false)
     expect(f.orderQueue.length).toBe(0)
 
-    const foe = firstKind(s, 1, 'stealthBomber')
+    const foe = spawnEntity(s, { owner: 1, kind: 'stealthBomber', pos: { x: -500, z: -1750 } }) // 180 m from the fighter: inside the 0.3 gate (§5.2)
+    step(s, []) // fog: one detection pass so the freshly spawned foe is visible
     expect(applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [f.id], targetId: foe.id })).toBe(true)
     expect(f.orderQueue[0].order).toEqual({ kind: 'attack', targetId: foe.id })
   })
@@ -76,9 +77,12 @@ describe('§8.8 order-queue precedence (QA finding, phase 1)', () => {
 
   it('retained state: an interrupted MOVING order resumes its route after the manual order completes', () => {
     const s = emptyMatch()
-    const mover = spawnEntity(s, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: 0 } })
-    const parked = spawnEntity(s, { owner: 1, kind: 'stealthBomber', pos: { x: 600, z: 0 } })
-    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [mover.id], point: { x: 2000, z: 0 } })
+    // fog era: the manual attack needs a detected target — the parked bomber is
+    // exposed-rigged (§5.2 0.6 row) and rides inside the fighter's 900 radar
+    const mover = spawnEntity(s, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: -350 } })
+    const parked = spawnEntity(s, { owner: 1, kind: 'stealthBomber', pos: { x: 500, z: -350 } })
+    parked.exposedUntilTick = Number.MAX_SAFE_INTEGER // exposure rig for a parked target
+    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [mover.id], point: { x: 2000, z: -350 } })
     stepTo(s, 20)
     applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [mover.id], targetId: parked.id })
     expect(mover.orderQueue[0].order, 'manual attack inserted at the FRONT').toEqual({ kind: 'attack', targetId: parked.id })
@@ -88,16 +92,17 @@ describe('§8.8 order-queue precedence (QA finding, phase 1)', () => {
     stepTo(s, 400)
     expect(s.entities.has(parked.id), 'the side trip actually happened').toBe(false)
     expect(mover.orderQueue.length).toBe(0)
-    expect(distance(mover.pos, { x: 2000, z: 0 }), 'route resumed and completed').toBeLessThan(15)
+    expect(distance(mover.pos, { x: 2000, z: -350 }), 'route resumed and completed').toBeLessThan(15)
   })
 
   it('retained state: the ENGAGING 3 s disengage latch pauses and resumes (§8.8)', () => {
     const s = emptyMatch()
-    const mover = spawnEntity(s, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: 0 } })
+    const mover = spawnEntity(s, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: -350 } })
     // a parked bomber never returns fire and never auto-engages: the attackMove
-    // along the route engages it, and the 3 s latch starts when it dies
-    const parked = spawnEntity(s, { owner: 1, kind: 'stealthBomber', pos: { x: 400, z: 0 } })
-    applyCommand(s, { playerId: 0, kind: 'attackMove', unitIds: [mover.id], point: { x: 2000, z: 0 } })
+    // along the route engages it (radar 900 × 0.3 = 270 gate), and the 3 s latch
+    // starts when it dies
+    const parked = spawnEntity(s, { owner: 1, kind: 'stealthBomber', pos: { x: 400, z: -350 } })
+    applyCommand(s, { playerId: 0, kind: 'attackMove', unitIds: [mover.id], point: { x: 2000, z: -350 } })
     let latchTick = -1
     for (let t = 0; t < 300 && latchTick < 0; t++) {
       step(s, [])
@@ -107,26 +112,28 @@ describe('§8.8 order-queue precedence (QA finding, phase 1)', () => {
     expect(s.entities.has(parked.id)).toBe(false)
     expect(mover.orderState).toBe('ENGAGING')
     // issue a manual order mid-engagement: state + latch are retained on the pushed-back head
-    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [mover.id], point: { x: 100, z: 0 } })
+    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [mover.id], point: { x: 300, z: -350 } })
     expect(mover.orderQueue[0].order.kind).toBe('move')
     expect(mover.orderQueue[1].order.kind, 'the attackMove is retained, not discarded').toBe('attackMove')
     expect(mover.orderQueue[1].state).toBe('ENGAGING')
     expect(mover.orderQueue[1].lostTargetSinceTick, 'the latch is part of the retained state').toBe(latchTick)
-    stepTo(s, 20) // the short nearby move completes; the resumed engagement must not reset its clock
+    // the short nearby move completes; the resumed engagement must not reset its clock
+    for (let i = 0; i < 60 && mover.orderQueue[0]?.order.kind === 'move'; i++) step(s, [])
     expect(mover.orderQueue[0]?.state, 'retained state is consumed on resume').toBeUndefined()
     expect(mover.orderState, 'resumed the paused ENGAGING with the latch intact').toBe('ENGAGING')
     expect(mover.lostTargetSinceTick, 'the latch was NOT restarted from zero on resume').toBe(latchTick)
     stepTo(s, 500) // latch elapses → back to the route (§8.3), then the attackMove completes
     expect(mover.orderQueue.length).toBe(0)
-    expect(distance(mover.pos, { x: 2000, z: 0 }), 'route resumed and completed').toBeLessThan(15)
+    expect(distance(mover.pos, { x: 2000, z: -350 }), 'route resumed and completed').toBeLessThan(15)
   })
 
   it('a locked target that died while paused resumes via §8.3 target-dead → pop (§8.8)', () => {
     const s = emptyMatch()
-    const f = spawnEntity(s, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: 0 } })
-    const foe = spawnEntity(s, { owner: 1, kind: 'stealthBomber', pos: { x: 2500, z: 0 } })
+    const f = spawnEntity(s, { owner: 0, kind: 'fighterJet', pos: { x: 0, z: -350 } })
+    const foe = spawnEntity(s, { owner: 1, kind: 'fighterJet', pos: { x: 850, z: -350 } }) // inside the 900 radar: a valid (detectable) lock
+    step(s, []) // fog: one detection pass so the freshly spawned foe is visible
     applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [f.id], targetId: foe.id })
-    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 500, z: 0 } })
+    applyCommand(s, { playerId: 0, kind: 'move', unitIds: [f.id], point: { x: 500, z: -350 } })
     expect(f.orderQueue[1].order.kind, 'the attack (with its target lock) is pushed back').toBe('attack')
     s.entities.delete(foe.id) // the locked target dies while paused
     for (let t = 0; t < 100 && f.orderQueue.length > 0; t++) step(s, [])
