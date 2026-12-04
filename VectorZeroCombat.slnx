@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/backend/">
+    <Project Path="backend/VectorZeroCombat.Api.csproj" />
+  </Folder>
+</Solution>

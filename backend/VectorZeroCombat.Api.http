@@ -1,0 +1,11 @@
+@VectorZeroCombat.Api_HostAddress = http://localhost:5052
+
+GET {{VectorZeroCombat.Api_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+GET {{VectorZeroCombat.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
