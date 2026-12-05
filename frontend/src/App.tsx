@@ -3,9 +3,11 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
 import { getAirframe, createMatch, step, isStructure, visibleStateFor } from './combat'
 import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
+import { alertView, hudView, minimapView } from './combat'
 import { MOUSE, Vector3 } from 'three'
 import { Lights, UnitBody } from './render/models'
-import type { AirframeKind } from './combat'
+import { Alerts, BuildBar, DifficultySelector, Minimap, SelectionPanel } from './render/Hud'
+import type { AirframeKind, Alert, BuildKind } from './combat'
 import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
 
 // R3F layer: consumes simulation state only (§11.5) — every rule lives in
@@ -71,6 +73,7 @@ function SimLoop({
   onZones,
   onWrecks,
   onBombs,
+  onAlerts,
 }: {
   state: MatchState
   pendingRef: RefObject<Command[]>
@@ -78,19 +81,23 @@ function SimLoop({
   onZones: (zones: ZoneView[]) => void
   onWrecks: (wrecks: WreckView[]) => void
   onBombs: (bombs: BombView[]) => void
+  onAlerts: (alerts: Alert[]) => void
 }) {
   const acc = useRef(0)
   useFrame((_, delta) => {
     if (state.winner === null) {
-      // clamp catch-up so a stalled tab doesn't fast-forward the battle
+      // clamp catch-up so a stalled tab doesn't fast-forward the battle.
+      // BUGFIX (phase 5): commands must drain on the SAME frame the boundary
+      // step consumes them — clearing unconditionally dropped the order on
+      // every rAF frame that didn't cross a 100 ms boundary (~9 of 10 at 120 fps).
       acc.current = Math.min(acc.current + delta, 0.5)
-      const commands = pendingRef.current
-      pendingRef.current = []
-      let drained = false
-      const none: Command[] = []
+      let commands: Command[] | null = null
       while (acc.current >= DT) {
-        step(state, drained ? none : commands)
-        drained = true
+        if (commands === null) {
+          commands = pendingRef.current // drain only when a step will consume them
+          pendingRef.current = []
+        }
+        step(state, commands)
         acc.current -= DT
       }
     }
@@ -110,8 +117,17 @@ function SimLoop({
     onWrecks(view.wrecks)
     onBombs(state.bombs.filter(b => b.visibleTo[0]).map(b => ({ x: b.pos.x, z: b.pos.z })))
     onZones(zoneViews(state))
+    onAlerts(alertView(state)) // this tick's events; App dedupes across frames
   })
   return null
+}
+
+/** dedupe & cap the alert queue: rAF frames may replay the same step's events */
+function mergeAlerts(prev: Alert[], next: Alert[]): Alert[] {
+  const seen = new Set(prev.map(a => `${a.tick}:${a.text}`))
+  const add = next.filter(a => !seen.has(`${a.tick}:${a.text}`))
+  if (add.length === 0) return prev
+  return [...prev, ...add].slice(-5)
 }
 
 // --- visuals ---------------------------------------------------------------
@@ -122,9 +138,10 @@ const RING_RADIUS: Record<EntityKind, number> = {
   radarStation: 70, supplyDepot: 70,
 }
 
-/** §7.2/§7.4: ownership-colored rings; contested zones read yellow */
+/** §7.2/§7.4: ownership-colored rings; a fight over an OWNED zone reads yellow
+ * (empty zones keep §7.4's internal contested flag — don't confuse the eye) */
 function zoneColor(z: ZoneView): string {
-  if (z.contested) return '#e8d24b'
+  if (z.contested && z.owner !== null) return '#e8d24b'
   return z.owner === 0 ? '#41c4ff' : z.owner === 1 ? '#ff4b3e' : '#5a6a7a'
 }
 
@@ -360,7 +377,14 @@ function Interaction({
 // --- app ------------------------------------------------------------------
 
 export default function App() {
-  const [state] = useState(() => createMatch([1337, 24, 60, 5]))
+  const [state, setState] = useState<MatchState | null>(null)
+  // §10.2: the difficulty picker spawns the match — the seed stays fixed
+  if (!state) return <DifficultySelector onStart={difficulty => setState(createMatch([1337, 24, 60, 5], { difficulty }))} />
+  return <Battle state={state} />
+}
+
+/** A running match: 3D world + §8.6 HUD chrome issuing §8.1 commands */
+function Battle({ state }: { state: MatchState }) {
   const pendingRef = useRef<Command[]>([])
   const [units, setUnits] = useState<UnitView[]>([])
   const [wrecks, setWrecks] = useState<WreckView[]>([])
@@ -368,6 +392,7 @@ export default function App() {
   const [zones, setZones] = useState<ZoneView[]>([])
   const [selected, setSelected] = useState<number[]>([])
   const [marquee, setMarquee] = useState<Rect | null>(null)
+  const [alerts, setAlerts] = useState<Alert[]>([])
   const selectedSet = useMemo(() => new Set(selected), [selected])
 
   const handleOrder = (kind: CommandKind, payload: { point?: Vec2; targetId?: number }) => {
@@ -376,14 +401,30 @@ export default function App() {
     pendingRef.current.push({ playerId: 0, kind, unitIds: own, ...payload })
   }
 
+  const handleBuild = (buildKind: BuildKind) => {
+    pendingRef.current.push({ playerId: 0, kind: 'build', unitIds: [], buildKind })
+  }
+
+  const handleFormation = (formation: Formation) => {
+    // one command per squadron: a shape switch is immediate and per-squadron (§8.4)
+    for (const squad of selectedSet) {
+      const u = state.entities.get(squad)
+      if (u && u.owner === 0 && u.kind === 'drone') {
+        pendingRef.current.push({ playerId: 0, kind: 'setFormation', unitIds: [squad], formation })
+      }
+    }
+  }
+
   const winner = state.winner
+  const hud = hudView(state, 0, selected)
+  const mini = minimapView(state, 0)
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }}>
         <color attach="background" args={['#060a12']} />
         <Lights />
-        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} onWrecks={setWrecks} onBombs={setBombs} />
+        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} onWrecks={setWrecks} onBombs={setBombs} onAlerts={next => setAlerts(prev => mergeAlerts(prev, next))} />
         <Grid
           infiniteGrid
           cellSize={100}
@@ -416,6 +457,10 @@ export default function App() {
           }}
         />
       )}
+      {winner === null && <SelectionPanel hud={hud} onFormation={handleFormation} />}
+      {winner === null && <BuildBar hud={hud} onBuild={handleBuild} />}
+      {winner === null && <Minimap mini={mini} matchTime={state.tick} />}
+      <Alerts alerts={alerts} />
       {winner !== null && (
         <div
           style={{

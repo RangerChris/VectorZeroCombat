@@ -38,4 +38,14 @@ export { enqueueBuild, tickAnnihilation, tickEconomy, tickZones, TRICKLE } from 
 export { applyDamage, alive, baseHp, isDocked, pruneDead, weaponOf, altitudeOf } from './units'
 export { BOMB_DAMAGE, damage, multiplier, targetClass, type TargetClass } from './effectiveness'
 export { BOMB_BLAST_RADIUS, BOMB_SPEED, EGRESS_DIST, RELEASE_DIST, BOMB_COOLDOWN_TICKS, strikeRunStep, tickBombs } from './bombing'
+export { alertView, hudView, kindLabel, minimapView } from './hud'
+export type {
+  Alert,
+  BuildQueueView,
+  HudView,
+  MiniUnit,
+  MiniZone,
+  MinimapView,
+  SelectionEntry,
+} from './hud'
 export type { StructureStats } from './world'

@@ -93,6 +93,14 @@ function zoneIncome(id: ZoneId): number {
   return ZONES.find(z => z.id === id)!.income
 }
 
+/** §8.6 HUD: the player's current credits/s — mirrors tickEconomy's accrual
+ * (trickle + income of zones the player owns and holds, un-contested) */
+export function incomeRate(state: MatchState, player: PlayerId): number {
+  let rate = TRICKLE
+  for (const z of state.zones) if (z.owner === player && z.holds[player] && !z.contested) rate += zoneIncome(z.id)
+  return rate
+}
+
 function rallyPoint(owner: PlayerId): Vec2 {
   const pad = AIRFIELD_POS[owner]
   return { x: pad.x, z: pad.z + (owner === 0 ? RALLY_DISTANCE : -RALLY_DISTANCE) }

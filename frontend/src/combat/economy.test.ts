@@ -2,7 +2,7 @@
 // annihilation fallback (§10.1) and serialization of the new state (§11.4).
 import { describe, expect, it } from 'vitest'
 import { createMatch, deserializeState, serializeState, step, spawnEntity } from './sim'
-import { enqueueBuild, tickAnnihilation, TRICKLE } from './economy'
+import { enqueueBuild, incomeRate, tickAnnihilation, TRICKLE } from './economy'
 import { applyCommand } from './commands'
 import { applyDamage, isStructure } from './units'
 import { AIRFIELD_POS, DT, STRUCTURE_SLOTS } from './world'
@@ -86,6 +86,19 @@ describe('economy §6.1: income', () => {
     expect(zoneOf(s, 'C').owner).toBe(0) // income denied without a capture — exactly the raid shape
     expect(s.players[0].credits - c0).toBeCloseTo(TRICKLE * 1, 6) // trickle only, Red's hold denies
     expect(s.players[1].credits - c1).toBeCloseTo(TRICKLE * 1, 6) // presence ≠ income, and not owner anyway
+  })
+
+  it('incomeRate mirrors the accrual: trickle, owned-holds only, contested denied (§8.6 HUD)', () => {
+    const s = isolated()
+    expect(incomeRate(s, 0)).toBe(TRICKLE)
+    expect(incomeRate(s, 1)).toBe(TRICKLE)
+    grantZone(s, 'C', 0)
+    expect(incomeRate(s, 0)).toBe(TRICKLE + 10) // owner earning (granted hold)
+    expect(incomeRate(s, 1)).toBe(TRICKLE) // the other side earns nothing
+    zoneOf(s, 'C').contested = true
+    expect(incomeRate(s, 0)).toBe(TRICKLE) // both-hold suppresses income
+    grantZone(s, 'N', 1)
+    expect(incomeRate(s, 1)).toBe(TRICKLE + 8) // red's own zone
   })
 
   it('a captured ownership change updates the income stream deterministically', () => {
