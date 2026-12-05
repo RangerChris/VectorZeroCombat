@@ -296,6 +296,42 @@ describe('visibleStateFor (§11.2 filtered view)', () => {
   })
 })
 
+describe('lastSeenTick (§11.2 RULING, phase-4 pre-flight: stamp intel staleness)', () => {
+  it('VISIBLE view entities carry lastSeenTick = the view tick (age 0)', () => {
+    const s = arena()
+    spawnEntity(s, { owner: 0, kind: 'interceptor', pos: { x: 0, z: -500 } })
+    const target = jet(s, 1, { x: 300, z: -500 })
+    updateDetection(s)
+    const view = visibleStateFor(s, 0).entities.find(e => e.id === target.id)!
+    expect(view.visibility).toBe('VISIBLE')
+    expect(view.lastSeenTick).toBe(s.tick)
+  })
+
+  it('GHOST view entities carry the last refresh tick (untilTick − 50): the ghost position is honest to that stamp (§5.6)', () => {
+    const s = arena()
+    spawnEntity(s, { owner: 0, kind: 'interceptor', pos: { x: 0, z: -500 } })
+    const target = jet(s, 1, { x: 300, z: -500 })
+    updateDetection(s) // refresh at tick 0 → untilTick 50
+    s.tick += 100 // lapsed hysteresis, ghost
+    const info = target.detectedBy![0]!
+    const view = visibleStateFor(s, 0).entities.find(e => e.id === target.id)!
+    expect(view.visibility).toBe('GHOST')
+    expect(view.lastSeenTick).toBe(info.untilTick - DETECTION_HYST_TICKS)
+    expect(view.lastSeenTick).toBe(0)
+  })
+
+  it('re-detection refreshes the stamp; the field round-trips through serialization (§11.4)', () => {
+    const s = arena()
+    spawnEntity(s, { owner: 0, kind: 'interceptor', pos: { x: 0, z: -500 } })
+    const target = jet(s, 1, { x: 300, z: -500 })
+    s.tick = 60
+    updateDetection(s) // fresh refresh at tick 60
+    expect(visibleStateFor(s, 0).entities.find(e => e.id === target.id)!.lastSeenTick).toBe(60)
+    const restored = deserializeState(serializeState(s))
+    expect(restored.entities.get(target.id)?.detectedBy?.[0]?.lastSeenTick).toBe(60)
+  })
+})
+
 describe('detection helpers', () => {
   it('signatureMod: stealth 0.3/0.6, squadron strength scaling, 1.0 elsewhere (§5.2/§5.3)', () => {
     const bomber = spawnEntity(arena(), { owner: 1, kind: 'stealthBomber', pos: { x: 0, z: 0 } })

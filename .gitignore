@@ -21,3 +21,7 @@ Thumbs.db
 # Env & secrets
 .env
 .env.*
+
+# QA screenshot artifacts
+shots/
+.playwright-mcp/

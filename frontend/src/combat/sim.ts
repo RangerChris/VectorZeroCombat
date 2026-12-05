@@ -1,4 +1,5 @@
 import { AIRFRAME_STATS, type AirframeKind } from './airframes'
+import { aiCommands } from './ai'
 import { strikeRunStep, tickBombs } from './bombing'
 import { applyCommand } from './commands'
 import { isAaSuppressed, isDetected, updateDetection } from './detection'
@@ -7,7 +8,7 @@ import { tickAnnihilation, tickEconomy, tickZones } from './economy'
 import { ARRIVE_EPS, brake, face, integrate, moveToPoint, steer } from './motion'
 import { alive, altitudeOf, applyDamage, isDocked, isSquadron, isStructure, popOrderEntry, pruneDead, spawnEntity, weaponOf } from './units'
 import { AA_POS, AIRFIELD_POS, DT, ZONES, distance, losBlocked } from './world'
-import type { Command, Entity, EntityKind, MatchState } from './types'
+import type { AiDifficulty, Command, Entity, EntityKind, MatchState } from './types'
 
 const IDLE_TRIGGER = 1.2 // §8.3: idle auto-defense trigger = 1.2 × weapon range
 const ENGAGE_DROP = 1.5 // engagement kept while a target stays within 1.5 × range
@@ -19,10 +20,11 @@ const TAIL_GUN_TICKS = 30 // ...only at enemies that hit it within the last 3 s
 const RETREAT_PAD_R = 250 // §8.7: dock inside the airfield pad radius
 
 /**
- * @param seed — u32×4 per §11.1. Phase 1 consumes no randomness at all
- * (no AI tie-break jitter yet); the seed is carried for snapshot fidelity.
+ * @param seed — u32×4 per §11.1. The sim consumes no randomness (AI tie-breaks
+ * resolve by enum index, §9.3/§11.1); the seed is carried for snapshot fidelity.
+ * @param opts.difficulty — §9.5 knob for the player-1 strategic AI (default medium)
  */
-export function createMatch(seed: [number, number, number, number]): MatchState {
+export function createMatch(seed: [number, number, number, number], opts?: { difficulty?: AiDifficulty }): MatchState {
   const state: MatchState = {
     tick: 0,
     seed,
@@ -36,6 +38,7 @@ export function createMatch(seed: [number, number, number, number]): MatchState 
     events: [],
     bombs: [],
     wrecks: [],
+    ai: { difficulty: opts?.difficulty ?? 'medium', memory: { strikeFailures: {} } },
     winner: null,
   }
   for (const player of [0, 1] as const) {
@@ -67,7 +70,10 @@ const PHASE1_START: readonly (readonly [AirframeKind, number, number])[] = [
  * damage → bombs → zones → win check (§4.1 steps 1–9) */
 export function step(state: MatchState, commands: Command[]): MatchState {
   state.events = []
+  // §9.4: the AI decides over the PRE-tick view and never sees player input
+  const ai = aiCommands(state)
   for (const cmd of commands) applyCommand(state, cmd)
+  for (const cmd of ai) applyCommand(state, cmd, 'AUTO') // §8.8: AI-issued = AUTO
 
   // §4.1 step 2: income, build queues, completions
   tickEconomy(state)
@@ -361,6 +367,7 @@ export function serializeState(state: MatchState): string {
     tick: state.tick,
     seed: state.seed,
     players: state.players,
+    ai: state.ai,
     zones: state.zones,
     nextEntityId: state.nextEntityId,
     winner: state.winner,

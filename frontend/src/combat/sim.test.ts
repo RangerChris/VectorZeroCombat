@@ -127,7 +127,7 @@ describe('sim (design.md §4/§11)', () => {
     const target = spawnEntity(s, { owner: 1, kind: 'fighterJet', pos: { x: 1100, z: -1000 } }) // 860 m: in range, behind ridge T2
     // Detection rig: LOS is blocked both ways on this axis, so the fog can never
     // legitimately see the target — the fire-phase LOS gate is what is under test.
-    target.detectedBy = { 0: { untilTick: s.tick + 50, lastSeen: { pos: { x: 1100, z: -1000 }, heading: 0, aliveCount: 1 } } }
+    target.detectedBy = { 0: { untilTick: s.tick + 50, lastSeen: { pos: { x: 1100, z: -1000 }, heading: 0, aliveCount: 1 }, lastSeenTick: s.tick } }
     applyCommand(s, { playerId: 0, kind: 'attack', unitIds: [shooter.id], targetId: target.id })
     for (let i = 0; i < 60; i++) step(s, [])
     expect(target.hp).toBe(130)

@@ -3,7 +3,7 @@ import { enqueueBuild } from './economy'
 import { enqueueOrder, isStructure } from './units'
 import { clampToMap } from './world'
 import type { AirframeKind } from './airframes'
-import type { Command, CommandKind, EntityKind, Formation, MatchState, Order, PlayerId, Vec2 } from './types'
+import type { Command, CommandKind, EntityKind, Formation, MatchState, Order, OrderClass, PlayerId, Vec2 } from './types'
 
 /** §8.1 valid-for column: move/hold/retreat are universal, attack orders need a
  * weapon, strikeRun is stealth-bomber-only, setFormation is drone-squadron-only */
@@ -22,8 +22,10 @@ const FORMATIONS: ReadonlySet<Formation> = new Set(['wedge', 'line', 'echelon', 
 
 const finite = (p: Vec2): boolean => Number.isFinite(p.x) && Number.isFinite(p.z)
 
-/** §4.1 step 1 (input drain): validate + enqueue one manual command batch (§8.8) */
-export function applyCommand(state: MatchState, cmd: Command): boolean {
+/** §4.1 step 1 (input drain): validate + enqueue one command batch. `cls`
+ * defaults to MANUAL (player input); the phase-4 AI issues its orders as AUTO
+ * (§8.8: "AI-issued orders" are sim-generated), which appends at the tail. */
+export function applyCommand(state: MatchState, cmd: Command, cls: OrderClass = 'MANUAL'): boolean {
   // §8.1: build is a base action through the airfield queue, not an entity order
   if (cmd.kind === 'build') return cmd.buildKind !== undefined && enqueueBuild(state, cmd.playerId, cmd.buildKind)
   let applied = false
@@ -39,7 +41,7 @@ export function applyCommand(state: MatchState, cmd: Command): boolean {
     }
     const order = buildOrder(state, cmd, cmd.playerId)
     if (!order) continue
-    if (enqueueOrder(e, order, 'MANUAL')) applied = true
+    if (enqueueOrder(e, order, cls)) applied = true
   }
   return applied
 }

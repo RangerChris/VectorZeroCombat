@@ -18,6 +18,10 @@ someone can see it; an EW jammer only matters if AA is watching; an AWACS is wor
 lets your interceptors find things.
 
 - **Real-time**, deterministic fixed-step sim at 10 Hz, rendered ~60 fps, pause + 1x/2x/4x speed.
+- **Look**: low-poly, flat-shaded solid models with lighting — each unit built procedurally from stock
+  3D geometry so it *reads as what it is* (a jet has fuselage and swept wings, a helicopter has a rotor,
+  the AWACS has a radome), tinted by team color. No textures, no imported assets — just recognizable
+  shaded silhouettes over the minimal vector map.
 - **One battle, ~10–15 minutes.** Win by destroying the enemy airfield; annihilation is the fallback.
 - **7 controllable airframe types + 4 static structure types**, one damage matrix, fog-of-war.
 - **Player vs AI** with utility-scored strategic AI at 3 difficulty levels (behavioral differences, no
@@ -199,6 +203,13 @@ AWACS and EW jammer have no attack row: they cannot deal damage at all.
   target is undetected/lost, fall back to auto until re-acquired). AA batteries always auto-target.
 - Stealth bombers **never auto-engage**; they shoot only when executing an ordered strike-run, plus
   their tail gun auto-fires only at enemies *within 250 m that fired on them in the last 3 s*.
+  **RULING (phase 4 pre-flight):** the tail gun is **exempt from the detected-targets gate** above —
+  it may fire at undetected attackers. It is trigger-response point defense, not target selection:
+  the trigger (that entity damaged the bomber within the last 3 s, read at snapshot time per §4.6) is
+  itself stronger evidence than detection — the gun cannot initiate, only answer. Requiring detection
+  would void the bomber's only defense exactly where it matters: an interceptor at 950 m opening fire
+  on a stealth bomber whose effective sight is ~180 m (0.3 signature ≈ 600 → 180 m). The tail gun
+  never fires at anything that has not recently hit the bomber.
 - Unarmed types (AWACS, EW jammer) auto-evade: when an armed detected enemy is within 600 m, they
   steer directly away while keeping their ordered route (see §8.6).
 
@@ -239,6 +250,19 @@ Bomber executes **StrikeRun(target)** (§8.5). Mechanics:
 6. Cooldown: one bomb per run; a new run may be ordered as soon as the previous released (min 10 s
    between releases from the same bomber, to prevent bomb-pongs from one aircraft).
 7. Firing the bomb exposes the bomber for 15 s at 60 % signature range (§5.2).
+
+> **RULING (phase 4 pre-flight)** — ratifying the two implemented behaviors item 5 leaves vague:
+> - **Bounded egress**: after release the bomber flies straight along the run heading (no steering,
+>   cruise speed) until it is **≥ 1200 m from the impact point**, then the run completes and the next
+>   order executes (or IDLE). The §8.5 dead-target abort uses the same number, measured from the
+>   frozen impact point (`strikeImpact`), so abort egress and release egress are symmetric — from the
+>   release at 300 m, an actual egress flight is ~900 m ≈ 11 s at cruise 80 u/s.
+> - **Cooldown brake-hold**: a bomber whose ingress arrives at the release point (first tick within
+>   ≤ 300 m of impact) while the 10 s per-bomber cooldown floor (`lastBombTick`) is still running
+>   **brakes to a stop and holds at the release point** until exactly 10 s have elapsed since its
+>   previous release, then releases. A bomber re-tasked back-to-back therefore releases exactly
+>   100 ticks after the previous release; the hold is part of STRIKE_INGRESS and a manual order still
+>   interrupts it normally (§8.8).
 
 ### 4.6 Fire-phase resolution — RULING (QA finding D2, phase 1)
 
@@ -355,8 +379,9 @@ Terrain LOS blockage (§5.2) ignores clouds; the two effects are independent gat
   lapsed. Ghosts do not update, do not expire (until re-detected sets a fresh position or the entity
   dies), and are not targetable — `attack` orders against a ghost route to the ghost's position as an
   `attackMove`.
-- Rendering states, per (side, entity): `VISIBLE` (full), `GHOST` (semi-transparent wireframe at last
-  known position + "last seen" tag), `HIDDEN` (not rendered at all). All 7 types use the same states;
+- Rendering states, per (side, entity): `VISIBLE` (full), `GHOST` (semi-transparent gray solid
+  silhouette at last known position + "last seen" tag), `HIDDEN` (not rendered at all). All 7 types use
+  the same states;
   structures, once discovered, keep a ghost at 0 cost even after death (wreck marker, no re-detect
   needed) — wrecks render dimmed for 60 s then disappear.
 
@@ -600,15 +625,20 @@ aborts to `STRIKE_EGRESS`.
   queue readout (n items, current item % ), supply-depot speed indicator.
 - **Minimap**: 2D top-down of zones/ownership, terrain, clouds, NFZ, own detected/ghosted enemy, own
   airfield HP.
-- **3D fog rendering**: VISIBLE / GHOST / HIDDEN states (§5.6), ghost tags with "last seen" age.
+- **3D fog rendering**: VISIBLE / GHOST / HIDDEN states (§5.6), ghost tags with "last seen" age
+  (age = ⌊(tick − lastSeenTick) / 10⌋ s, per the §11.2 phase-4 ruling).
 - **Alerts** (from sim events): "Base under attack", "Zone contested", "Airfield hit", "Structures
   jammed".
 
 ### 8.7 Retreat semantics precise
 
 `retreat`: fly to own airfield pad (r = 250 m),dock, and **remain docked until given a new order**
-(docked = out of combat, targetable on the pad, does not count as an airframe for annihilation checks
-— it's in reserve). Squadrons retreat with current formation; a squad that retreats with 4/12 alive
+(docked = out of combat, targetable on the pad). **RULING (phase 4 pre-flight):** docked airframes
+**count** as airframes for the §10.1 annihilation check. This section's earlier "does not count —
+it's in reserve" reading is superseded by §10.1 (and the code follows §10.1). Rationale: a docked
+squadron takes off the moment an order arrives — declaring such a player annihilable would fire the
+fallback on a live fighting force; docked units are instead pad-targetable, which is the reserve's
+cost, not an exemption. Squadrons retreat with current formation; a squad that retreats with 4/12 alive
 docks 4 drones that can later be topped up (§4.4).
 
 ### 8.8 Order queue precedence & overflow — RULING (QA finding, phase 1)
@@ -696,6 +726,17 @@ Candidate actions and rough weights:
 
 The AI uses **only what its own side detects** (its own detection set §5): it plans over ghosts and
 undetected zones with the same rules the player sees. It does not read player commands or full state.
+
+> **RULING (phase 4 pre-flight):** zone **ownership is public knowledge** — no per-player zone-intel
+> model. Zone `owner` in `ZoneState` is objective, symmetric state that both players and both AIs read
+> as-is, like the minimap (§8.6, which already renders "zones/ownership" un-filtered); §9.4's
+> honesty rule governs *entities* (and wrecks) only. Rationale: capture demands 5 s of physical
+> presence inside a 250 m radius, and garrison-to-earn (§7.4) already denies free income, so a public
+> owner leaks no free unit-position intel. Boundary: the per-tick `holds` flags and per-side
+> `captureTicks` are **internal sim counters, not intel** — the AI must not read the enemy's live
+> `holds` to locate enemy units (that would be exactly the §9.4 violation, since `holds` is not
+> rendered to the player either). An AI planning on an owner flip is planning on intel a player gets
+> free from the minimap, the moment the flip lands.
 
 ### 9.5 Difficulty levels (exact deltas)
 
@@ -802,6 +843,15 @@ Entity {
 Detection views are stored **per owning player** (`detectedBy: {0?: DetectedInfo, 1?: DetectedInfo}`).
 The renderer receives a **filtered view** derived from `MatchState` (never full enemy truth):
 `ViewForPlayer(state, playerIdx)` strips undetected enemy entities to their ghost info.
+
+> **RULING (phase 4 pre-flight):** `ViewEntity` carries a `lastSeenTick?: number` — **add it, don't
+> infer it.** Semantics: the sim tick at which the viewing player's detection of the entity was last
+> refreshed, i.e., the tick the `lastSeen` snapshot was captured. Detection refresh rewrites
+> `lastSeen` every tick an entity stays live-detected, so: VISIBLE entries carry the current view tick
+> (age 0); GHOST entries carry the last refresh tick — which is `untilTick − 50` (the 5 s hysteresis
+> lag), i.e., the ghost position is honest to that stamp. Displayed age for the §8.6 "last seen" tag
+> = ⌊(currentTick − lastSeenTick) / 10⌋ seconds. `DetectedInfo` stores `lastSeenTick` alongside
+> `lastSeen` on every refresh; phase-4 AI ghost planning uses the same field for intel staleness.
 
 ### 11.3 Public sim API (module layout under `frontend/src/combat/`)
 

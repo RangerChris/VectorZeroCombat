@@ -27,6 +27,9 @@ export type {
   WreckView,
   ZoneId,
   ZoneState,
+  AiDifficulty,
+  AiMemory,
+  AiState,
 } from './types'
 export { AIRFRAME_STATS, getAirframe, type AirframeKind, type AirframeStats } from './airframes'
 export { CLOUDS, DT, MAP_BOUNDS, NO_FLY_ZONES, STRUCTURE_SLOTS, STRUCTURE_STATS, TERRAIN, ZONES, distance, type ZoneSpec } from './world'

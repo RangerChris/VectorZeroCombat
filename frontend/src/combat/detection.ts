@@ -82,6 +82,7 @@ function refresh(target: Entity, watcher: PlayerId, tick: number): void {
   const info: DetectedInfo = {
     untilTick: tick + DETECTION_HYST_TICKS,
     lastSeen: { pos: { ...target.pos }, heading: target.heading, aliveCount: target.aliveCount ?? 1 },
+    lastSeenTick: tick,
   }
   target.detectedBy[watcher] = info
 }
@@ -147,6 +148,7 @@ export function visibleStateFor(
         hp: e.hp,
         aliveCount: e.aliveCount,
         formation: e.formation,
+        lastSeenTick: state.tick, // §11.2 ruling: a live view is age 0 at this tick
         visibility: v,
       })
     } else {
@@ -159,6 +161,7 @@ export function visibleStateFor(
         pos: { x: info.lastSeen.pos.x, z: info.lastSeen.pos.z },
         heading: info.lastSeen.heading,
         aliveCount: info.lastSeen.aliveCount,
+        lastSeenTick: info.lastSeenTick,
         visibility: 'GHOST',
       })
     }

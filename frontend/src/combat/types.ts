@@ -93,6 +93,9 @@ export interface DetectedInfo {
   /** detection stays live through this tick; after it the entity is a ghost */
   untilTick: number
   lastSeen: LastSeen
+  /** §11.2 RULING (phase-4 pre-flight): the tick this view was last refreshed
+   * (i.e. when the lastSeen snapshot was captured); ghosts age from this stamp */
+  lastSeenTick: number
 }
 
 /** §4.1 step 7 bomb entity: 60 u/s along the release heading toward the impact */
@@ -127,6 +130,24 @@ export interface PlayerState {
   buildQueue: BuildItem[]
   /** §10.1 fallback: contiguous ticks with zero alive-or-docked airframes and an empty build queue */
   annihilationTicks: number
+}
+
+/** §9.5: difficulty — cadence is the only global knob (§9.2); no economic cheats.
+ * 'off' is a rig/practice mode (createMatch option) where player 1 never decides. */
+export type AiDifficulty = 'easy' | 'medium' | 'hard' | 'off'
+
+/** §9.1: the AI's small persistent memory (stateless between ticks otherwise;
+ * serialized for replay stability, §11.4) */
+export interface AiMemory {
+  /** §9.5 hard: intercepted-strike counts per target key, discounting repeat plans */
+  strikeFailures: Record<string, number>
+  /** the strike currently being judged: issued bombers are watched for ≥ 5 s */
+  lastStrike?: { key: string; tick: number; bomberIds: number[] }
+}
+
+export interface AiState {
+  difficulty: AiDifficulty
+  memory: AiMemory
 }
 
 /** §7.2 capture objectives */
@@ -172,6 +193,8 @@ export interface MatchState {
   bombs: Bomb[]
   /** §5.6 wreck markers from destroyed structures that someone had discovered */
   wrecks: Wreck[]
+  /** §9: the player-1 strategic AI (player 0 is the human) */
+  ai: AiState
   winner: PlayerId | 'draw' | null
 }
 
@@ -188,6 +211,9 @@ export interface ViewEntity {
   aliveCount?: number
   /** live only (§8.4, for rendering the squadron's slot geometry) */
   formation?: Formation
+  /** §11.2 RULING (phase-4 pre-flight) + §8.6 ghost age: VISIBLE = the view tick
+   * (age 0); GHOST = the tick detection last refreshed (age = tick − lastSeenTick) */
+  lastSeenTick?: number
   visibility: 'VISIBLE' | 'GHOST'
 }
 

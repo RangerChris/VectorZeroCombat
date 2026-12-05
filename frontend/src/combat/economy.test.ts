@@ -6,14 +6,15 @@ import { enqueueBuild, tickAnnihilation, TRICKLE } from './economy'
 import { applyCommand } from './commands'
 import { applyDamage, isStructure } from './units'
 import { AIRFIELD_POS, DT, STRUCTURE_SLOTS } from './world'
-import type { BuildKind, MatchState, PlayerId } from './types'
+import type { AiDifficulty, BuildKind, MatchState, PlayerId } from './types'
 
 type Seed = MatchState['seed']
 const SEED: Seed = [5, 17, 3, 29]
 
-/** Starter airframes removed, structures kept — airfield build slots still exist */
-function isolated(seed: Seed = SEED): MatchState {
-  const s = createMatch(seed)
+/** Starter airframes removed, structures kept — airfield build slots still exist.
+ * Economy pins need a silent player 1: pass a difficulty ('off' = test rig). */
+function isolated(seed: Seed = SEED, difficulty: AiDifficulty = 'off'): MatchState {
+  const s = createMatch(seed, { difficulty })
   for (const e of [...s.entities.values()]) if (!isStructure(e.kind)) s.entities.delete(e.id)
   return s
 }
@@ -55,11 +56,14 @@ describe('economy §6.1: income', () => {
   })
 
   it('zone income flows to the uncontested owner only (Center = 10/s)', () => {
+    // differenced against an identical AI-less run so only the zone's income shows
+    const baseline = isolated()
+    run(baseline, 1)
     const s = isolated()
     grantZone(s, 'C', 0)
     run(s, 1)
-    expect(s.players[0].credits).toBeCloseTo(400 + (TRICKLE + 10) * DT, 9)
-    expect(s.players[1].credits).toBeCloseTo(400 + TRICKLE * DT, 9)
+    expect(s.players[0].credits - baseline.players[0].credits).toBeCloseTo(10 * DT, 9) // the Center pays its owner
+    expect(s.players[1].credits - baseline.players[1].credits).toBeCloseTo(0, 9) // non-owner earns nothing
   })
 
   it('a contested owned zone earns nothing (both-hold suppresses income even for a holder)', () => {
@@ -403,7 +407,9 @@ describe('annihilation fallback §10.1 (two-condition rule, QA phase-2)', () => 
   })
 
   it('both sides annihilated on the same tick → draw (§10.1)', () => {
-    const s = isolated()
+    // phase-4 note: an ACTIVE AI escapes annihilation by rebuilding (the designed
+    // escape hatch), so the win-condition draw rule is pinned with the rig 'off'
+    const s = isolated(SEED, 'off')
     run(s, 300)
     expect(s.winner).toBe('draw')
   })
@@ -473,9 +479,13 @@ describe('phase-2 serialization & determinism §11.4', () => {
     expect(after.holds).toEqual(before.holds)
   })
 
-  it('AI accrues credits without any build logic (phase-2 placeholder §9)', () => {
+  it('the phase-4 AI accrues trickle at cadence and spends it without going negative (§9/§9.2)', () => {
+    // (phase-2 placeholder "AI accrues credits without build logic" — superseded
+    // by §9.2 builds; the wallet math itself is pinned in ai.test.ts)
     const s = createMatch(SEED)
     run(s, 100)
-    expect(s.players[1].credits).toBeCloseTo(400 + TRICKLE * 10, 6)
+    expect(s.players[1].buildQueue.length).toBeGreaterThan(0)
+    expect(s.players[1].credits).toBeGreaterThanOrEqual(0)
+    expect(s.players[0].credits).toBeCloseTo(400 + TRICKLE * 10, 6) // the human wallet is untouched
   })
 })

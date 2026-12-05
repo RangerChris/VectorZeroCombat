@@ -9,14 +9,15 @@ import { applyCommand } from './commands'
 import { enqueueBuild, TRICKLE } from './economy'
 import { applyDamage, isStructure } from './units'
 import { AIRFIELD_POS, MAP_BOUNDS, STRUCTURE_SLOTS } from './world'
-import type { MatchState, PlayerId, ZoneId } from './types'
+import type { AiDifficulty, MatchState, PlayerId, ZoneId } from './types'
 
 type Seed = MatchState['seed']
 const SEED: Seed = [11, 23, 5, 31]
 
-/** Starter airframes removed, structures kept — mirrors economy.test.ts's rig */
-function isolated(seed: Seed = SEED): MatchState {
-  const s = createMatch(seed)
+/** Starter airframes removed, structures kept — mirrors economy.test.ts's rig
+ * ('off' silences the phase-4 player-1 AI for credit/queue pins that predate it) */
+function isolated(seed: Seed = SEED, difficulty: AiDifficulty = 'off'): MatchState {
+  const s = createMatch(seed, { difficulty })
   for (const e of [...s.entities.values()]) if (!isStructure(e.kind)) s.entities.delete(e.id)
   return s
 }
@@ -127,7 +128,7 @@ describe('zone capture races (§7.4)', () => {
 
 describe('zone income boundaries (§6.1 + §4.1 step order)', () => {
   it('zone values 6/8 accrue per tick; all 5 zones give the doc’s 50/s ceiling', () => {
-    const s = isolated()
+    const s = isolated(SEED, 'off') // wallet math predates the acting phase-4 AI
     const zE = zoneOf(s, 'E')
     const zN = zoneOf(s, 'N')
     zE.owner = 0

@@ -4,11 +4,12 @@ import { Grid, OrbitControls } from '@react-three/drei'
 import { getAirframe, createMatch, step, isStructure, visibleStateFor } from './combat'
 import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
 import { MOUSE, Vector3 } from 'three'
+import { Lights, UnitBody } from './render/models'
 import type { AirframeKind } from './combat'
 import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
 
 // R3F layer: consumes simulation state only (§11.5) — every rule lives in
-// src/combat. Wireframe/vector primitives only, no textures.
+// src/combat. Low-poly solid UnitModel bodies (render/models.tsx), no textures.
 
 const ALT_SCALE = 2 // cruise altitude is cosmetic; exaggerated for readability
 const SIDE_COLORS = ['#41c4ff', '#ff4b3e'] // §8.6-ish: blue = player, red = AI
@@ -115,133 +116,6 @@ function SimLoop({
 
 // --- visuals ---------------------------------------------------------------
 
-const SPACING = 45 // §8.4 formation spacing
-
-/** §8.4 drone-slot geometry per formation: local frame, forward = +X, so slots
- * trail at negative X. Slot 0 is the leader; dead slots render as gaps. */
-function droneOffsets(formation: Formation, aliveCount: number): readonly (readonly [number, number])[] {
-  const seats: [number, number][] = []
-  if (formation === 'ball') {
-    // clumped disc around the leader (§8.4: defensive AA bait)
-    for (let i = 1; i < 12; i++) {
-      const ring = i <= 5 ? 30 : 60
-      const step = i <= 5 ? 5 : 6
-      const angle = ((i - (i <= 5 ? 1 : 6)) / step) * 2 * Math.PI
-      seats.push([-Math.cos(angle) * ring, Math.sin(angle) * ring])
-    }
-  } else if (formation === 'line') {
-    // 4 columns × 3 rows abreast
-    for (let x = SPACING; seats.length < 11; x += SPACING) {
-      for (const z of [-SPACING, 0, SPACING]) {
-        if (seats.length < 11) seats.push([-x, z])
-      }
-    }
-  } else if (formation === 'echelon') {
-    // stair-step single diagonal
-    for (let i = 1; i < 12; i++) seats.push([-SPACING * i, SPACING * i])
-  } else {
-    // wedge: V of 5-4-3 behind the leader
-    for (const z of [-90, -45, 45, 90]) seats.push([-SPACING, z])
-    for (const z of [-67.5, -22.5, 22.5, 67.5]) seats.push([-2 * SPACING, z])
-    for (const z of [-45, 0, 45]) seats.push([-3 * SPACING, z])
-  }
-  return [[0, 0] as const, ...seats].slice(0, Math.max(0, aliveCount))
-}
-
-function Body({ kind, color, aliveCount, formation, ghost = false }: { kind: EntityKind; color: string; aliveCount: number; formation?: Formation; ghost?: boolean }) {
-  const material = <meshBasicMaterial color={color} wireframe transparent opacity={ghost ? 0.3 : 1} />
-  switch (kind) {
-    case 'drone':
-      return (
-        <group>
-          {droneOffsets(formation ?? 'wedge', aliveCount).map(([behind, lateral], i) => (
-            // offset local frame: forward = +X, so slots trail at negative X
-            <mesh key={i} position={[behind, 0, lateral]}>
-              <octahedronGeometry args={[i === 0 ? 28 : 16]} />
-              {material}
-            </mesh>
-          ))}
-        </group>
-      )
-    case 'fighterJet':
-    case 'interceptor':
-      return (
-        <mesh rotation={[0, 0, -Math.PI / 2]}>
-          <coneGeometry args={[kind === 'fighterJet' ? 24 : 19, kind === 'fighterJet' ? 90 : 110, 5]} />
-          {material}
-        </mesh>
-      )
-    case 'helicopter':
-    case 'ewJammer':
-      return (
-        <mesh>
-          <octahedronGeometry args={[kind === 'helicopter' ? 44 : 40]} />
-          {material}
-        </mesh>
-      )
-    case 'stealthBomber':
-      return (
-        <mesh scale={[1, 0.45, 1.5]}>
-          <octahedronGeometry args={[60]} />
-          {material}
-        </mesh>
-      )
-    case 'awacs':
-      return (
-        <mesh>
-          <octahedronGeometry args={[80]} />
-          {material}
-        </mesh>
-      )
-    case 'aaBattery':
-      return (
-        <mesh position={[0, 30, 0]}>
-          <coneGeometry args={[30, 60, 5]} />
-          {material}
-        </mesh>
-      )
-    case 'airfield':
-      return (
-        <group>
-          <mesh position={[0, 15, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[180, 260, 6]} />
-            {material}
-          </mesh>
-          <mesh position={[0, 40, 0]}>
-            <octahedronGeometry args={[60]} />
-            {material}
-          </mesh>
-        </group>
-      )
-    case 'radarStation':
-      return (
-        <group>
-          <mesh position={[0, 70, 0]}>
-            <coneGeometry args={[24, 140, 6]} />
-            {material}
-          </mesh>
-          <mesh position={[0, 120, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[40, 55, 6]} />
-            {material}
-          </mesh>
-        </group>
-      )
-    case 'supplyDepot':
-      return (
-        <group>
-          <mesh position={[0, 35, 0]}>
-            <boxGeometry args={[80, 70, 80]} />
-            {material}
-          </mesh>
-          <mesh position={[0, 90, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[30, 45, 8]} />
-            {material}
-          </mesh>
-        </group>
-      )
-  }
-}
-
 const RING_RADIUS: Record<EntityKind, number> = {
   drone: 70, fighterJet: 70, helicopter: 70, stealthBomber: 90,
   interceptor: 70, awacs: 100, ewJammer: 60, airfield: 300, aaBattery: 70,
@@ -261,11 +135,11 @@ function ZonesView({ zones }: { zones: ZoneView[] }) {
         <group key={z.id}>
           <mesh position={[z.x, 10, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[z.r - 14, z.r, 32]} />
-            <meshBasicMaterial color={zoneColor(z)} wireframe />
+            <meshBasicMaterial color={zoneColor(z)} transparent opacity={0.8} />
           </mesh>
           <mesh position={[z.x, 4, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
             <circleGeometry args={[z.r, 32]} />
-            <meshBasicMaterial color={zoneColor(z)} wireframe transparent opacity={z.owner === null ? 0.06 : 0.16} />
+            <meshBasicMaterial color={zoneColor(z)} transparent opacity={z.owner === null ? 0.06 : 0.16} depthWrite={false} />
           </mesh>
         </group>
       ))}
@@ -277,12 +151,12 @@ function UnitMarker({ unit, selected }: { unit: UnitView; selected: boolean }) {
   return (
     <group>
       <group position={[unit.x, unit.y, unit.z]} rotation={[0, -unit.heading, 0]}>
-        <Body kind={unit.kind} color={unit.ghost ? '#6f8199' : SIDE_COLORS[unit.owner]} aliveCount={unit.aliveCount} formation={unit.formation} ghost={unit.ghost} />
+        <UnitBody kind={unit.kind} color={SIDE_COLORS[unit.owner]} aliveCount={unit.aliveCount} formation={unit.formation} ghost={unit.ghost} />
       </group>
       {selected && (
         <mesh position={[unit.x, 2, unit.z]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[RING_RADIUS[unit.kind] - 8, RING_RADIUS[unit.kind], 24]} />
-          <meshBasicMaterial color="#f4f8ff" wireframe />
+          <meshBasicMaterial color="#f4f8ff" transparent opacity={0.9} />
         </mesh>
       )}
     </group>
@@ -294,9 +168,9 @@ function WrecksView({ wrecks }: { wrecks: WreckView[] }) {
   return (
     <group>
       {wrecks.map(w => (
-        <mesh key={w.id} position={[w.pos.x, 20, w.pos.z]}>
-          <boxGeometry args={[70, 40, 70]} />
-          <meshBasicMaterial color={SIDE_COLORS[w.owner]} wireframe transparent opacity={0.25} />
+        <mesh key={w.id} position={[w.pos.x, 8, w.pos.z]} scale={[1, 0.3, 0.8]}>
+          <octahedronGeometry args={[55]} />
+          <meshStandardMaterial color={SIDE_COLORS[w.owner]} flatShading roughness={0.9} transparent opacity={0.45} />
         </mesh>
       ))}
     </group>
@@ -307,9 +181,9 @@ function BombsView({ bombs }: { bombs: BombView[] }) {
   return (
     <group>
       {bombs.map((b, i) => (
-        <mesh key={i} position={[b.x, 500, b.z]}>
-          <octahedronGeometry args={[18]} />
-          <meshBasicMaterial color="#ffd166" wireframe />
+        <mesh key={i} position={[b.x, 500, b.z]} rotation={[0, 0, -Math.PI / 2]}>
+          <cylinderGeometry args={[5, 5, 22, 8]} />
+          <meshStandardMaterial color="#ffd166" flatShading roughness={0.6} emissive="#7a5b10" />
         </mesh>
       ))}
     </group>
@@ -322,19 +196,29 @@ function MapDecor() {
       {TERRAIN.map((t, i) => (
         <mesh key={`t${i}`} position={[t.x, 400, t.z]}>
           <coneGeometry args={[t.r, 800, 7]} />
-          <meshBasicMaterial color="#24405c" wireframe />
+          <meshStandardMaterial color="#24405c" flatShading roughness={1} />
         </mesh>
       ))}
       {CLOUDS.map((c, i) => (
-        <mesh key={`c${i}`} position={[c.x, 700, c.z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[c.r, 24]} />
-          <meshBasicMaterial color="#9fc7e8" wireframe transparent opacity={0.35} />
-        </mesh>
+        <group key={`c${i}`} position={[c.x, 700, c.z]}>
+          {/* puff cluster standing in for the flat-disc cloud zones */}
+          {[
+            [0, 0, 0, 1],
+            [c.r * 0.5, 10, c.r * 0.3, 0.7],
+            [-c.r * 0.45, -6, -c.r * 0.25, 0.65],
+            [-c.r * 0.2, 4, c.r * 0.5, 0.55],
+          ].map(([dx, dy, dz, s], j) => (
+            <mesh key={j} position={[dx, dy, dz]} scale={[s, s * 0.6, s]}>
+              <icosahedronGeometry args={[c.r * 0.5, 1]} />
+              <meshStandardMaterial color="#9fc7e8" flatShading roughness={1} transparent opacity={0.55} />
+            </mesh>
+          ))}
+        </group>
       ))}
       {NO_FLY_ZONES.map((n, i) => (
         <mesh key={`n${i}`} position={[n.x, 30, n.z]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[n.r - 12, n.r, 32]} />
-          <meshBasicMaterial color="#ff4b3e" wireframe />
+          <meshBasicMaterial color="#ff4b3e" transparent opacity={0.75} />
         </mesh>
       ))}
     </group>
@@ -498,6 +382,7 @@ export default function App() {
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }}>
         <color attach="background" args={['#060a12']} />
+        <Lights />
         <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} onWrecks={setWrecks} onBombs={setBombs} />
         <Grid
           infiniteGrid
