@@ -25,3 +25,6 @@ Thumbs.db
 # QA screenshot artifacts
 shots/
 .playwright-mcp/
+
+# build/coverage artifacts
+artifacts/

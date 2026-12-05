@@ -1,0 +1,30 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      ConnectionStrings__Postgres: "Host=db;Port=5432;Database=vzc;Username=vzc;Password=vzc_dev_only"
+      ASPNETCORE_ENVIRONMENT: Development
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: vzc
+      POSTGRES_PASSWORD: vzc_dev_only
+      POSTGRES_DB: vzc
+    volumes:
+      # postgres 18+ recommends mounting the parent dir (pg_upgrade-friendly)
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vzc -d vzc"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db-data:
