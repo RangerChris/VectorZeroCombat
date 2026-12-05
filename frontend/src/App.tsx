@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
 import { getAirframe, createMatch, step, isStructure, visibleStateFor } from './combat'
+import type { Shot } from './combat'
 import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
 import { alertView, hudView, minimapView } from './combat'
 import { MOUSE, Vector3 } from 'three'
 import { Lights, UnitBody } from './render/models'
 import { wasdDisplacement, type KeyState } from './render/navigation'
-import { Alerts, BuildBar, DifficultySelector, Minimap, SelectionPanel } from './render/Hud'
+import { TracersView, type TracerFx } from './render/Tracers'
+import { Alerts, BuildBar, DifficultySelector, Minimap, SelectionPanel, UnitRoster } from './render/Hud'
 import type { AirframeKind, Alert, BuildKind } from './combat'
 import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
 
@@ -74,6 +76,7 @@ function SimLoop({
   onZones,
   onWrecks,
   onBombs,
+  onShots,
   onAlerts,
 }: {
   state: MatchState
@@ -82,6 +85,7 @@ function SimLoop({
   onZones: (zones: ZoneView[]) => void
   onWrecks: (wrecks: WreckView[]) => void
   onBombs: (bombs: BombView[]) => void
+  onShots: (shots: Shot[]) => void
   onAlerts: (alerts: Alert[]) => void
 }) {
   const acc = useRef(0)
@@ -117,6 +121,7 @@ function SimLoop({
     })))
     onWrecks(view.wrecks)
     onBombs(state.bombs.filter(b => b.visibleTo[0]).map(b => ({ x: b.pos.x, z: b.pos.z })))
+    onShots(state.shots.filter(sh => sh.visibleTo[0])) // §5.6-honest tracers only
     onZones(zoneViews(state))
     onAlerts(alertView(state)) // this tick's events; App dedupes across frames
   })
@@ -450,6 +455,8 @@ function Battle({ state }: { state: MatchState }) {
   const [selected, setSelected] = useState<number[]>([])
   const [marquee, setMarquee] = useState<Rect | null>(null)
   const [alerts, setAlerts] = useState<Alert[]>([])
+  const [tracers, setTracers] = useState<TracerFx[]>([])
+  const tracerKey = useRef(0)
   const selectedSet = useMemo(() => new Set(selected), [selected])
 
   const handleOrder = (kind: CommandKind, payload: { point?: Vec2; targetId?: number }) => {
@@ -481,7 +488,22 @@ function Battle({ state }: { state: MatchState }) {
       <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }}>
         <color attach="background" args={['#060a12']} />
         <Lights />
-        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones} onWrecks={setWrecks} onBombs={setBombs} onAlerts={next => setAlerts(prev => mergeAlerts(prev, next))} />
+        <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones}
+          onWrecks={setWrecks} onBombs={setBombs}
+          onShots={shots => setTracers(prev => {
+            if (shots.length === 0) return prev
+            const add = shots.map(sh => ({
+              key: ++tracerKey.current,
+              from: { ...sh.from },
+              to: { ...sh.to },
+              fromY: cruiseAlt(sh.attackerKind),
+              toY: cruiseAlt(sh.targetKind),
+              owner: sh.owner,
+              born: performance.now(),
+            }))
+            return [...prev, ...add].slice(-120)
+          })}
+          onAlerts={next => setAlerts(prev => mergeAlerts(prev, next))} />
         <Grid
           infiniteGrid
           cellSize={100}
@@ -494,6 +516,7 @@ function Battle({ state }: { state: MatchState }) {
         <ZonesView zones={zones} />
         <WrecksView wrecks={wrecks} />
         <BombsView bombs={bombs} />
+        <TracersView tracers={tracers} onGc={expired => setTracers(prev => prev.filter(t => !expired.includes(t.key)))} />
         {units.map(u => (
           <UnitMarker key={u.id} unit={u} selected={selectedSet.has(u.id)} />
         ))}
@@ -516,6 +539,9 @@ function Battle({ state }: { state: MatchState }) {
       )}
       {winner === null && <SelectionPanel hud={hud} onFormation={handleFormation} />}
       {winner === null && <BuildBar hud={hud} onBuild={handleBuild} />}
+      {winner === null && (
+        <UnitRoster roster={hud.roster} selected={selectedSet} onSelect={id => setSelected([id])} />
+      )}
       {winner === null && <Minimap mini={mini} matchTime={state.tick} />}
       <Alerts alerts={alerts} />
       {winner !== null && (

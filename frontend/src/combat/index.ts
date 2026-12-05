@@ -19,6 +19,7 @@ export type {
   OrderEntry,
   OrderState,
   PlayerId,
+  Shot,
   SimEvent,
   StructureKind,
   Vec2,
@@ -46,6 +47,7 @@ export type {
   MiniUnit,
   MiniZone,
   MinimapView,
+  RosterEntry,
   SelectionEntry,
 } from './hud'
 export type { StructureStats } from './world'

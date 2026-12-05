@@ -125,6 +125,44 @@ describe('minimapView (§8.6 minimap)', () => {
   })
 })
 
+describe('hudView roster (player unit strip, bottom-of-screen)', () => {
+  it('every own alive unit gets a card: name, strength, hp, order, docking', () => {
+    const s = fresh()
+    const jet = own(s, 'fighterJet', { x: 0, z: -1500 })
+    const sq = own(s, 'drone', { x: 200, z: -1500 })
+    applyDamage(s, sq, 5 * 20, 1) // §4.3 attrition: 100 dmg kills 5 drones of 12
+    const roster = hudView(s, 0, []).roster
+    const jetCard = roster.find(r => r.id === jet.id)!
+    expect(jetCard.name).toBe('Fighter jet')
+    expect(jetCard.kind).toBe('fighterJet')
+    expect(jetCard.stats).toEqual({ dps: 30, range: 450, speed: 110, turnRate: 90, unarmed: false })
+    const sqCard = roster.find(r => r.id === sq.id)!
+    expect(sqCard.aliveCount).toBe(7)
+    // squadron hp is per-drone (carryDamage absorbed 0 slack here)
+    expect(sqCard.hpFrac).toBe(1)
+    expect(roster.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('unarmed and unit-flag data ride the card too', () => {
+    const s = fresh()
+    const wacs = own(s, 'awacs', { x: 0, z: -1500 })
+    own(s, 'aaBattery', { x: 300, z: -1800 })
+    own(s, 'ewJammer', { x: 340, z: -1780 }, 1) // jams the battery
+    const roster = hudView(s, 0, []).roster
+    expect(roster.find(r => r.id === wacs.id)?.stats).toEqual({ dps: 0, range: 0, speed: 70, turnRate: 45, unarmed: true })
+    const battery = roster.find(r => r.kind === 'aaBattery')!
+    expect(battery.jammed).toBe(true)
+  })
+
+  it('dead or absent units never get a card', () => {
+    const s = fresh()
+    const jet = own(s, 'fighterJet', { x: 0, z: -1500 })
+    applyDamage(s, jet, 9999, 1)
+    const roster = hudView(s, 0, []).roster
+    expect(roster.some(r => r.id === jet.id)).toBe(false)
+  })
+})
+
 describe('alertView (§8.6 alerts)', () => {
   it('formats kill and capture events from the tick (§8.6)', () => {
     const s = fresh()

@@ -3,7 +3,7 @@ import { AIRFRAME_STATS, CLOUDS, NO_FLY_ZONES, TERRAIN, ZONES } from '../combat'
 import { STRUCTURE_STATS } from '../combat'
 import { kindLabel } from '../combat'
 import type { AiDifficulty, BuildKind, Formation } from '../combat'
-import type { Alert, HudView, MinimapView } from '../combat'
+import type { Alert, HudView, MinimapView, RosterEntry } from '../combat'
 
 // §8.6 HUD chrome — dumb components over the pure hud.ts view models.
 
@@ -63,12 +63,84 @@ export function DifficultySelector({ onStart }: { onStart: (difficulty: AiDiffic
   )
 }
 
+/** Player unit strip (§8.6): one card per own living unit — name, stats, state.
+ * Click a card to select that unit in the world. */
+export function UnitRoster({
+  roster,
+  selected,
+  onSelect,
+}: {
+  roster: RosterEntry[]
+  selected: ReadonlySet<number>
+  onSelect: (id: number) => void
+}) {
+  return (
+    <div
+      style={{
+        ...panel,
+        left: 12,
+        right: 12,
+        bottom: 12,
+        display: 'flex',
+        gap: 8,
+        overflowX: 'auto',
+        alignItems: 'stretch',
+      }}
+    >
+      {roster.map(r => {
+        const isSel = selected.has(r.id)
+        return (
+          <button
+            key={r.id}
+            onClick={() => onSelect(r.id)}
+            style={{
+              fontFamily: 'monospace',
+              flex: '0 0 210px',
+              textAlign: 'left',
+              padding: '6px 8px',
+              cursor: 'pointer',
+              color: '#cfe3f5',
+              background: isSel ? 'rgba(65,196,255,0.14)' : '#0d1826',
+              border: `1px solid ${isSel ? '#41c4ff' : '#1d3a56'}`,
+              borderRadius: 4,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+              <span style={{ color: isSel ? '#41c4ff' : '#f4f8ff' }}>
+                {r.name}
+                {r.aliveCount !== undefined && r.aliveCount > 0 && r.kind === 'drone' ? ` ${r.aliveCount}/12` : ''}
+              </span>
+              <span style={{ color: '#7c93ac' }}>
+                {r.docked && 'DOCK'}
+                {r.jammed && <span style={{ color: '#e8d24b' }}>JAM</span>}
+              </span>
+            </div>
+            <div style={{ background: '#12212f', height: 4, marginTop: 3 }}>
+              <div
+                style={{
+                  width: `${Math.max(0, r.hpFrac) * 100}%`,
+                  height: '100%',
+                  background: r.hpFrac > 0.5 ? '#3fae6a' : r.hpFrac > 0.25 ? '#e8d24b' : '#ff4b3e',
+                }}
+              />
+            </div>
+            <div style={{ fontSize: 10, color: '#7c93ac', marginTop: 2 }}>
+              {r.stats.unarmed ? 'unarmed' : `${r.stats.dps} dps @ ${r.stats.range}`} · spd {r.stats.speed}
+            </div>
+            <div style={{ fontSize: 10, color: '#9db4cc', marginTop: 1 }}>{r.orderLabel}</div>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 /** §8.6 selection panel: type, HP, n/12 strength, order, formation, flags */
 export function SelectionPanel({ hud, onFormation }: { hud: HudView; onFormation: (f: Formation) => void }) {
   if (hud.selection.length === 0) return null
   const droneSquads = hud.selection.filter(s => s.kind === 'drone' && !s.docked)
   return (
-    <div style={{ ...panel, left: 12, bottom: 12, width: 300, maxHeight: '38vh', overflowY: 'auto' }}>
+    <div style={{ ...panel, left: 12, bottom: 118, width: 300, maxHeight: '38vh', overflowY: 'auto' }}>
       {hud.selection.map(s => {
         const squad = s.aliveCount !== undefined && s.aliveCount > 0 && s.kind === 'drone'
         return (
@@ -127,7 +199,7 @@ const BUILD_ORDER: readonly { kind: BuildKind; cost: number; seconds: number }[]
 export function BuildBar({ hud, onBuild }: { hud: HudView; onBuild: (kind: BuildKind) => void }) {
   const q = hud.queue
   return (
-    <div style={{ ...panel, left: '50%', transform: 'translateX(-50%)', bottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+    <div style={{ ...panel, left: '50%', transform: 'translateX(-50%)', bottom: 118, display: 'flex', alignItems: 'center', gap: 8 }}>
       <div style={{ minWidth: 120, textAlign: 'center' }}>
         <div style={{ fontSize: 18, color: '#f4f8ff' }}>{Math.floor(hud.credits)} cr</div>
         <div style={{ fontSize: 11, color: '#7c93ac' }}>+{hud.income}/s</div>

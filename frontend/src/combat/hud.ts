@@ -1,9 +1,9 @@
 // §8.6 HUD view models — pure MatchState→view-model functions; rendering and the
 // command palette live in src/render. Nothing here renders or mutates.
-import { AIRFRAME_STATS } from './airframes'
+import { AIRFRAME_STATS, type AirframeKind } from './airframes'
 import { incomeRate } from './economy'
 import { isAaSuppressed, visibleStateFor } from './detection'
-import { alive, isSquadron, isStructure } from './units'
+import { alive, isSquadron, isStructure, weaponOf } from './units'
 import { AIRFIELD_POS, STRUCTURE_STATS } from './world'
 import type { BuildKind, Entity, EntityKind, MatchState, PlayerId, ViewEntity } from './types'
 
@@ -31,11 +31,33 @@ export interface BuildQueueView {
   depotBoost: boolean
 }
 
+export interface RosterEntry {
+  id: number
+  kind: EntityKind
+  name: string
+  hpFrac: number
+  /** squadrons only (§4.3): drones alive of 12 */
+  aliveCount?: number
+  orderLabel: string
+  docked: boolean
+  /** §5.4 AA suppression */
+  jammed?: boolean
+  stats: {
+    /** base weapon dps vs the matrix baseline (0 = unarmed) */
+    dps: number
+    range: number
+    speed: number
+    turnRate: number
+    unarmed: boolean
+  }
+}
+
 export interface HudView {
   credits: number
   income: number
   queue: BuildQueueView
   selection: SelectionEntry[]
+  roster: RosterEntry[]
 }
 
 export interface MiniUnit {
@@ -140,7 +162,38 @@ export function hudView(state: MatchState, player: PlayerId, selectedIds: readon
       depotBoost: boost,
     },
     selection,
+    roster: rosterEntries(state, player),
   }
+}
+
+/** §8.6-style player unit strip: one card per own living unit (structures too —
+ * they can be jammed or struck; their pad state matters to the commander) */
+function rosterEntries(state: MatchState, player: PlayerId): RosterEntry[] {
+  const out: RosterEntry[] = []
+  for (const e of [...state.entities.values()].sort((a, b) => a.id - b.id)) {
+    if (e.owner !== player || !alive(e)) continue
+    const weapon = isStructure(e.kind) ? (STRUCTURE_STATS[e.kind].weaponDps > 0 ? { dps: STRUCTURE_STATS[e.kind].weaponDps, range: STRUCTURE_STATS[e.kind].weaponRange } : null) : weaponOf(e)
+    const speed = isStructure(e.kind) ? 0 : AIRFRAME_STATS[e.kind as AirframeKind].maxSpeed
+    const turnRate = isStructure(e.kind) ? 0 : AIRFRAME_STATS[e.kind as AirframeKind].turnRate
+    out.push({
+      id: e.id,
+      kind: e.kind,
+      name: kindLabel(e.kind),
+      hpFrac: Math.max(0, e.hp / e.maxHp),
+      aliveCount: isSquadron(e) ? e.aliveCount : undefined,
+      orderLabel: orderLabel(state, e),
+      docked: e.dockedUntilTick !== undefined && e.dockedUntilTick > state.tick,
+      jammed: e.kind === 'aaBattery' ? isAaSuppressed(state, e) : undefined,
+      stats: {
+        dps: weapon?.dps ?? 0,
+        range: weapon?.range ?? 0,
+        speed,
+        turnRate,
+        unarmed: weapon === null,
+      },
+    })
+  }
+  return out
 }
 
 /** §8.6 minimap: own force always, enemies only through the §11.2 view, zones, bases */

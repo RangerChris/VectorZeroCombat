@@ -180,6 +180,18 @@ export type SimEvent =
   | { type: 'entityDestroyed'; tick: number; id: number; kind: EntityKind; owner: PlayerId }
   | { type: 'zoneCaptured'; tick: number; zone: ZoneId; owner: PlayerId }
 
+/** Cosmetic weapon-fire fx (§4.1: damage stays instant — a tracer is render data,
+ * not a projectile entity). Cleared every step; EXCLUDED from serialization. */
+export interface Shot {
+  from: Vec2
+  to: Vec2
+  attackerKind: EntityKind
+  targetKind: EntityKind
+  owner: PlayerId
+  /** per-player visibility: a tracer may only betray a shooter the viewer can see */
+  visibleTo: [boolean, boolean]
+}
+
 export interface MatchState {
   tick: number
   seed: [number, number, number, number]
@@ -189,6 +201,9 @@ export interface MatchState {
   nextEntityId: number
   /** this tick's events (kill log); cleared at the start of each step */
   events: SimEvent[]
+  /** this tick's weapon-fire fx for the renderer (cosmetic only, §4.1);
+   * cleared at the start of each step like events */
+  shots: Shot[]
   /** §4.1 step 7: in-flight bombs (empty most ticks) */
   bombs: Bomb[]
   /** §5.6 wreck markers from destroyed structures that someone had discovered */

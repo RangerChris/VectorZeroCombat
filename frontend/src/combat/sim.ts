@@ -38,6 +38,7 @@ export function createMatch(seed: [number, number, number, number], opts?: { dif
     events: [],
     bombs: [],
     wrecks: [],
+    shots: [],
     ai: { difficulty: opts?.difficulty ?? 'medium', memory: { strikeFailures: {} } },
     winner: null,
   }
@@ -70,6 +71,7 @@ const PHASE1_START: readonly (readonly [AirframeKind, number, number])[] = [
  * damage → bombs → zones → win check (§4.1 steps 1–9) */
 export function step(state: MatchState, commands: Command[]): MatchState {
   state.events = []
+  state.shots = [] // cosmetic fx channel is per-tick, never accumulates
   // §9.4: the AI decides over the PRE-tick view and never sees player input
   const ai = aiCommands(state)
   for (const cmd of commands) applyCommand(state, cmd)
@@ -241,10 +243,26 @@ function updateEntity(state: MatchState, e: Entity): void {
 
 // --- targeting & damage (§4.1 step 6, §4.2, §4.6) ---------------------------
 
-interface Shot {
+interface PendingShot {
   shooterId: number
   target: Entity
   dmg: number
+}
+
+/** §4.1 cosmetic fx: the tracer blob for one real shot. Intel-honest like the
+ * bombs (§11.2): a viewer sees the tracer only if it sees the SHOOTER. */
+function weaponFx(state: MatchState, shooter: Entity, target: Entity): void {
+  state.shots.push({
+    from: { x: shooter.pos.x, z: shooter.pos.z },
+    to: { x: target.pos.x, z: target.pos.z },
+    attackerKind: shooter.kind,
+    targetKind: target.kind,
+    owner: shooter.owner,
+    visibleTo: [
+      shooter.owner === 0 || isDetected(shooter, 0, state.tick),
+      shooter.owner === 1 || isDetected(shooter, 1, state.tick),
+    ],
+  })
 }
 
 /**
@@ -254,28 +272,29 @@ interface Shot {
  * deaths resolve at phase end (pruneDead).
  */
 function firePhase(state: MatchState, ids: number[]): void {
-  const shots: Shot[] = []
+  const pending: PendingShot[] = []
   for (const id of ids) {
     const e = state.entities.get(id)
     if (!e || !alive(e)) continue // snapshot-valid shooters only (§4.6 step 2)
     const target = e.targetId != null ? state.entities.get(e.targetId) : undefined
-    registerShot(state, shots, e, target, weaponOf(e))
-    if (e.kind === 'stealthBomber') tailGunShot(state, shots, e)
+    registerShot(state, pending, e, target, weaponOf(e))
+    if (e.kind === 'stealthBomber') tailGunShot(state, pending, e)
   }
   // §4.6 step 3: accumulate in ascending shooter-id order — shots were
   // registered ascending, so the array order IS the accumulation order.
-  for (const shot of shots) applyDamage(state, shot.target, shot.dmg, shot.shooterId)
+  for (const shot of pending) applyDamage(state, shot.target, shot.dmg, shot.shooterId)
   pruneDead(state) // §4.6 step 4: deaths resolve at phase end
 }
 
 /** §4.2 targeting gate against the (pre-phase) snapshot: detected, in range,
  * unblocked LOS, and structures never fire at docked airframes (§2.2). */
-function registerShot(state: MatchState, shots: Shot[], e: Entity, target: Entity | undefined, weapon: { dps: number; range: number } | null): void {
+function registerShot(state: MatchState, shots: PendingShot[], e: Entity, target: Entity | undefined, weapon: { dps: number; range: number } | null): void {
   if (!weapon || !target || !alive(target) || target.owner === e.owner) return
   if (!isDetected(target, e.owner, state.tick)) return // §4.2: among detected enemies
   if (isStructure(e.kind) && isDocked(target, state.tick)) return // §2.2 AA: non-docked only
   if (distance(e.pos, target.pos) > weapon.range) return
   if (losBlocked(e.pos, target.pos, altitudeOf(e), altitudeOf(target))) return
+  weaponFx(state, e, target)
   // §4.3: a squadron's combat power is aliveCount × per-drone dps
   const dps = weapon.dps * (isSquadron(e) ? (e.aliveCount ?? 1) : 1)
   shots.push({ shooterId: e.id, target, dmg: dps * multiplier(e.kind, targetClass(target.kind)) * DT })
@@ -283,13 +302,14 @@ function registerShot(state: MatchState, shots: Shot[], e: Entity, target: Entit
 
 /** §4.2: the tail gun — 250 m, only at whoever shot the bomber in the last 3 s;
  * eligibility (lastDamagedBy) is read at snapshot time, before any damage applies. */
-function tailGunShot(state: MatchState, shots: Shot[], e: Entity): void {
+function tailGunShot(state: MatchState, shots: PendingShot[], e: Entity): void {
   const hit = e.lastDamagedBy
   if (!hit || state.tick - hit.tick > TAIL_GUN_TICKS || hit.id >= state.nextEntityId) return
   const shooter = state.entities.get(hit.id)
   if (!shooter || !alive(shooter) || shooter.owner === e.owner) return
   if (distance(e.pos, shooter.pos) > TAIL_GUN_RANGE) return
   if (losBlocked(e.pos, shooter.pos, altitudeOf(e), altitudeOf(shooter))) return
+  weaponFx(state, e, shooter)
   shots.push({ shooterId: e.id, target: shooter, dmg: AIRFRAME_STATS.stealthBomber.weaponDps * multiplier('stealthBomber', targetClass(shooter.kind)) * DT })
 }
 
@@ -374,12 +394,13 @@ export function serializeState(state: MatchState): string {
     bombs: state.bombs,
     wrecks: state.wrecks,
     entities,
+    // state.shots deliberately omitted: cosmetic fx never enters the replay hash (§11.4)
   })
 }
 
 export function deserializeState(serialized: string): MatchState {
   const raw = JSON.parse(serialized) as Omit<MatchState, 'entities'> & { entities: Entity[] }
-  return { ...raw, entities: new Map(raw.entities.map(e => [e.id, e])) }
+  return { ...raw, entities: new Map(raw.entities.map(e => [e.id, e])), shots: [] } // fx channel starts empty
 }
 
 // Re-exports so the R3F layer only ever imports from './sim' (+ types)
