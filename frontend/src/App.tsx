@@ -6,6 +6,7 @@ import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
 import { alertView, hudView, minimapView } from './combat'
 import { MOUSE, Vector3 } from 'three'
 import { Lights, UnitBody } from './render/models'
+import { wasdDisplacement, type KeyState } from './render/navigation'
 import { Alerts, BuildBar, DifficultySelector, Minimap, SelectionPanel } from './render/Hud'
 import type { AirframeKind, Alert, BuildKind } from './combat'
 import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
@@ -244,8 +245,11 @@ function MapDecor() {
 
 function Controls() {
   const controls = useThree(s => s.controls) as unknown as
-    | { mouseButtons?: { LEFT: MOUSE | null; MIDDLE: MOUSE; RIGHT: MOUSE } }
+    | { mouseButtons?: { LEFT: MOUSE | null; MIDDLE: MOUSE; RIGHT: MOUSE }; target: Vector3; update: () => void }
     | null
+  const camera = useThree(s => s.camera)
+  const held = useRef<KeyState>({ forward: false, back: false, left: false, right: false })
+
   useEffect(() => {
     if (controls) {
       // LEFT = null disables orbit on the button reserved for select/marquee;
@@ -254,6 +258,59 @@ function Controls() {
       controls.mouseButtons = { LEFT: null, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
     }
   }, [controls])
+
+  // WASD pans the whole rig (camera + orbit target travel together), so zoom
+  // and rotation keep working exactly as before while you traverse the map
+  useEffect(() => {
+    const set = (down: boolean, code: string): boolean => {
+      const k = held.current
+      const was = { ...k }
+      if (code === 'KeyW') k.forward = down
+      if (code === 'KeyS') k.back = down
+      if (code === 'KeyA') k.left = down
+      if (code === 'KeyD') k.right = down
+      return was.forward !== k.forward || was.back !== k.back || was.left !== k.left || was.right !== k.right
+    }
+    const down = (e: KeyboardEvent): void => {
+      if (set(true, e.code) && !e.repeat) e.preventDefault()
+    }
+    const up = (e: KeyboardEvent): void => {
+      set(false, e.code)
+    }
+    const blur = (): void => { held.current = { forward: false, back: false, left: false, right: false } }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
+
+  const forward = useRef(new Vector3())
+  useFrame((_, dt) => {
+    if (!controls) return
+    const k = held.current
+    if (!k.forward && !k.back && !k.left && !k.right) return
+    camera.getWorldDirection(forward.current)
+    // speed grows with the orbit distance: zoomed out covers the map fast,
+    // zoomed in stays precise
+    const dist = camera.position.distanceTo(controls.target)
+    const speed = Math.max(dist * 0.6, 800) * dt
+    const d = wasdDisplacement(k, { x: forward.current.x, z: forward.current.z }, speed)
+    // eslint-style escape: drei's controls object is imperative API by design
+    // oxlint-disable-next-line react/immutability
+    camera.position.x += d.x
+    // oxlint-disable-next-line react/immutability
+    camera.position.z += d.z
+    // oxlint-disable-next-line react/immutability
+    controls.target.x += d.x
+    // oxlint-disable-next-line react/immutability
+    controls.target.z += d.z
+    controls.update()
+  })
+
   return <OrbitControls makeDefault enableDamping dampingFactor={0.2} />
 }
 

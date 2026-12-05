@@ -11,6 +11,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  web:
+    # built SPA served by nginx, proxying the persistence API (§11.4) same-origin
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+    depends_on:
+      - api
   db:
     image: postgres:18-alpine
     environment:
