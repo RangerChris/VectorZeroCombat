@@ -171,7 +171,8 @@ namespace VZC.Sim
     public sealed class BuildItem
     {
         public string Kind;
-        public int RemainingTicks;
+        /// <summary>fractional under the depot ×1.25 build speed (§2.2)</summary>
+        public double RemainingTicks;
     }
 
     public sealed class PlayerState
