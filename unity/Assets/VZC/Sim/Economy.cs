@@ -182,6 +182,7 @@ namespace VZC.Sim
             var built = Units.SpawnEntity(state,
                 new SpawnOptions { Owner = owner, Kind = kind, Pos = new Vec2(pad.X, pad.Z) });
             built.DockedUntilTick = state.Tick + DockTicks;
+            JsonOrder.Define(built.OptionalKeys, "dockedUntilTick");
             // fly out; the player's later orders supersede (§8.8 front-insertion)
             Units.EnqueueOrder(built,
                 new Order { Kind = "move", Point = RallyPoint(owner) }, OrderClassValues.Auto);

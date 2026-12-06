@@ -19,6 +19,17 @@ namespace VZC.Sim
         }
     }
 
+    /// <summary>Records an object's optional-field first-assignment order — TS JSON key
+    /// order is mutation order, and the canonical writer reproduces it exactly.</summary>
+    public static class JsonOrder
+    {
+        /// <summary>TS semantics: re-assignments keep the original insertion position.</summary>
+        public static void Define(List<string> keys, string key)
+        {
+            if (!keys.Contains(key)) keys.Add(key);
+        }
+    }
+
     // TS string unions, kept as raw strings so canonical JSON matches byte-for-byte.
     public static class Kinds
     {
@@ -69,6 +80,8 @@ namespace VZC.Sim
         public string State;
         /// <summary>the 3 s disengage latch retained across a pause (§8.8 ENGAGING note)</summary>
         public int? LostTargetSinceTick;
+        /// <summary>TS optional-field insertion order for state/lostTargetSinceTick</summary>
+        public List<string> OptionalKeys = new List<string>();
     }
 
     /// <summary>§5.6 snapshot taken when detection lapsed; stale intel is kept.</summary>
@@ -87,11 +100,14 @@ namespace VZC.Sim
         public int LastSeenTick;
     }
 
-    /// <summary>TS detectedBy: { 0?: DetectedInfo; 1?: DetectedInfo } — keys "0"/"1".</summary>
+    /// <summary>TS detectedBy: { 0?: DetectedInfo; 1?: DetectedInfo } — keys "0"/"1".
+    /// Insertion order is the refresh order (a blue unit on a red-only radar has key
+    /// "1" first), so the canonical writer needs the mutation order tracked.</summary>
     public sealed class DetectedBy
     {
         public DetectedInfo For0;
         public DetectedInfo For1;
+        public List<string> OptionalKeys = new List<string>();
     }
 
     /// <summary>Sim entity (§11.2). TS optional fields are null when never assigned;
@@ -135,6 +151,9 @@ namespace VZC.Sim
         // §5: per-detecting-player view — entries exist only for players that
         // have detected this entity at least once
         public DetectedBy DetectedBy;
+        /// <summary>TS optional-field first-assignment order (JSON.stringify emits
+        /// string-object keys in mutation order); literal keys omit this list.</summary>
+        public List<string> OptionalKeys = new List<string>();
     }
 
     /// <summary>TS lastDamagedBy: { id, tick }.</summary>
@@ -206,6 +225,10 @@ namespace VZC.Sim
         private readonly List<KeyValuePair<string, int>> _entries = new List<KeyValuePair<string, int>>();
 
         public int Count => _entries.Count;
+
+        public string KeyAt(int index) => _entries[index].Key;
+
+        public int ValueAt(int index) => _entries[index].Value;
 
         public bool TryGet(string key, out int value)
         {

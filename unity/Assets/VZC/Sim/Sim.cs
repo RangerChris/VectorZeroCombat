@@ -115,6 +115,7 @@ namespace VZC.Sim
         private static void UpdateEntity(MatchState state, Entity e)
         {
             e.TargetId = null;
+            JsonOrder.Define(e.OptionalKeys, "targetId");
             if (Units.IsStructure(e.Kind))
             {
                 // §4.2: AA batteries always auto-target; §5.4: a jammed battery fires nothing
@@ -211,10 +212,12 @@ namespace VZC.Sim
                     {
                         engage = t;
                         e.LostTargetSinceTick = null;
+                        JsonOrder.Define(e.OptionalKeys, "lostTargetSinceTick");
                     }
                     else if (!e.LostTargetSinceTick.HasValue)
                     {
                         e.LostTargetSinceTick = state.Tick; // start the disengage grace (§8.3: 3 s)
+                        JsonOrder.Define(e.OptionalKeys, "lostTargetSinceTick");
                         Motion.Brake(e, stats); // hold the engagement; disengage only once the latch elapses
                         return;
                     }
@@ -236,6 +239,7 @@ namespace VZC.Sim
                     {
                         engage = t;
                         e.EngageAnchor = new Vec2(e.Pos.X, e.Pos.Z); // leash origin (§8.3)
+                        JsonOrder.Define(e.OptionalKeys, "engageAnchor");
                     }
                 }
             }
@@ -256,6 +260,8 @@ namespace VZC.Sim
                 e.OrderState = order != null && (order.Kind == "move" || order.Kind == "attackMove") ? "MOVING" : "IDLE";
                 e.EngageAnchor = null;
                 e.LostTargetSinceTick = null;
+                JsonOrder.Define(e.OptionalKeys, "engageAnchor");
+                JsonOrder.Define(e.OptionalKeys, "lostTargetSinceTick");
             }
 
             if (order != null && (order.Kind == "move" || order.Kind == "attackMove"))

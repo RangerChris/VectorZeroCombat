@@ -125,6 +125,9 @@ namespace VZC.Sim
                 entity.AliveCount = 12;
                 entity.CarryDamage = 0;
                 entity.Formation = Kinds.Wedge;
+                JsonOrder.Define(entity.OptionalKeys, "aliveCount");
+                JsonOrder.Define(entity.OptionalKeys, "carryDamage");
+                JsonOrder.Define(entity.OptionalKeys, "formation");
             }
             if (IsStructure(entity.Kind))
             {
@@ -164,6 +167,8 @@ namespace VZC.Sim
             }
             entity.RetreatDocked = null;
             entity.DockedUntilTick = null;
+            JsonOrder.Define(entity.OptionalKeys, "retreatDocked");
+            JsonOrder.Define(entity.OptionalKeys, "dockedUntilTick");
             if (InterruptingOrders.Contains(order.Kind))
             {
                 if (EgressInFlight(entity))
@@ -176,6 +181,7 @@ namespace VZC.Sim
                 }
                 if (entity.OrderQueue.Count > 0) entity.OrderQueue.RemoveAt(0); // discarded, not pushed back (§8.8); TS shift() is a no-op on empty
                 entity.StrikeImpact = null;
+                JsonOrder.Define(entity.OptionalKeys, "strikeImpact");
                 entity.OrderQueue.Insert(0, new OrderEntry { Order = order, Cls = cls });
                 entity.OrderState = "IDLE";
                 entity.EngageAnchor = null;
@@ -186,6 +192,8 @@ namespace VZC.Sim
             {
                 entity.OrderQueue[0].State = entity.OrderState;
                 entity.OrderQueue[0].LostTargetSinceTick = entity.LostTargetSinceTick;
+                JsonOrder.Define(entity.OrderQueue[0].OptionalKeys, "state");
+                JsonOrder.Define(entity.OrderQueue[0].OptionalKeys, "lostTargetSinceTick");
             }
             entity.OrderQueue.Insert(0, new OrderEntry { Order = order, Cls = cls });
             entity.OrderState = "IDLE"; // the new order takes over at once
@@ -202,6 +210,8 @@ namespace VZC.Sim
             if (entity.OrderQueue.Count > 0) entity.OrderQueue.RemoveAt(0); // TS shift() is a no-op on empty
             entity.EngageAnchor = null;
             entity.StrikeImpact = null;
+            JsonOrder.Define(entity.OptionalKeys, "engageAnchor");
+            JsonOrder.Define(entity.OptionalKeys, "strikeImpact");
             if (entity.OrderQueue.Count == 0)
             {
                 entity.OrderState = "IDLE";
@@ -215,6 +225,8 @@ namespace VZC.Sim
                 entity.LostTargetSinceTick = next.LostTargetSinceTick;
                 next.State = null;
                 next.LostTargetSinceTick = null;
+                JsonOrder.Define(next.OptionalKeys, "state");
+                JsonOrder.Define(next.OptionalKeys, "lostTargetSinceTick");
             }
         }
 
@@ -222,6 +234,7 @@ namespace VZC.Sim
         public static bool ApplyDamage(MatchState state, Entity target, double dmg, int attackerId)
         {
             target.LastDamagedBy = new DamagedBy { Id = attackerId, Tick = state.Tick };
+            JsonOrder.Define(target.OptionalKeys, "lastDamagedBy");
             if (IsSquadron(target))
             {
                 target.CarryDamage = (target.CarryDamage ?? 0) + dmg;

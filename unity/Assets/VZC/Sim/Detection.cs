@@ -128,7 +128,13 @@ namespace VZC.Sim
 
         private static void Refresh(Entity target, int watcher, int tick)
         {
-            if (target.DetectedBy == null) target.DetectedBy = new DetectedBy();
+            if (target.DetectedBy == null)
+            {
+                target.DetectedBy = new DetectedBy();
+                JsonOrder.Define(target.OptionalKeys, "detectedBy");
+            }
+            var slotKey = watcher == 0 ? "0" : "1";
+            JsonOrder.Define(target.DetectedBy.OptionalKeys, slotKey);
             SetInfo(target.DetectedBy, watcher, new DetectedInfo
             {
                 UntilTick = tick + DetectionHystTicks,

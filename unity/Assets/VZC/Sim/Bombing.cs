@@ -49,6 +49,7 @@ namespace VZC.Sim
             {
                 var impact = order.Point ?? ResolveTarget(state, order.TargetId);
                 e.StrikeImpact = impact ?? new Vec2(e.Pos.X, e.Pos.Z);
+                JsonOrder.Define(e.OptionalKeys, "strikeImpact");
                 e.OrderState = "STRIKE_INGRESS";
             }
             var ip = e.StrikeImpact.Value;
@@ -135,6 +136,8 @@ namespace VZC.Sim
             state.Bombs.Add(bomb);
             bomber.LastBombTick = state.Tick;
             bomber.ExposedUntilTick = state.Tick + BombExposeTicks;
+            JsonOrder.Define(bomber.OptionalKeys, "lastBombTick");
+            JsonOrder.Define(bomber.OptionalKeys, "exposedUntilTick");
             return bomb;
         }
 
