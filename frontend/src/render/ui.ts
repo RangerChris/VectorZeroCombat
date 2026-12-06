@@ -16,7 +16,21 @@ export const COLORS = {
   danger: '#ff4b3e',
   ok: '#3fae6a',
   hp: '#12212f',
+  neutral: '#5a6a7a',
+  ghost: '#6f8199',
 } as const
+
+// §8.6-ish: blue = player (0), red = AI (1)
+export const SIDE_HEX = [COLORS.accent, COLORS.danger] as const
+export type Side = 0 | 1
+
+export const sideColor = (owner: Side): string => SIDE_HEX[owner]
+
+/** Hot rounds read warmer than the team chrome so tracers stay legible in-arc. */
+export const TRACER_HEX = ['#ffd166', '#ff8c5a'] as const
+
+export const zoneColor = (z: { owner: number | null; contested: boolean }): string =>
+  z.contested && z.owner !== null ? COLORS.warn : z.owner === null ? COLORS.neutral : sideColor(z.owner as Side)
 
 /** Shared panel chrome: cool gradient + inner top light + drop shadow */
 export const panel: React.CSSProperties = {

@@ -13,6 +13,7 @@ import { wasdDisplacement, type KeyState } from './render/navigation'
 import { TracersView, type TracerFx } from './render/Tracers'
 import { ExplosionsView, LiveRing, type ExplosionFx } from './render/Fx'
 import { Alerts, BuildBar, DifficultySelector, Minimap, SelectionPanel, UnitRoster } from './render/Hud'
+import { COLORS, sideColor, zoneColor } from './render/ui'
 import type { AirframeKind, Alert, BuildKind } from './combat'
 import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
 
@@ -20,7 +21,6 @@ import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId,
 // src/combat. Low-poly solid UnitModel bodies (render/models.tsx), no textures.
 
 const ALT_SCALE = 2 // cruise altitude is cosmetic; exaggerated for readability
-const SIDE_COLORS = ['#41c4ff', '#ff4b3e'] // §8.6-ish: blue = player, red = AI
 const CLICK_RADIUS = 30 // px
 
 interface UnitView {
@@ -147,13 +147,7 @@ const RING_RADIUS: Record<EntityKind, number> = {
   radarStation: 70, supplyDepot: 70,
 }
 
-/** §7.2/§7.4: ownership-colored rings; a fight over an OWNED zone reads yellow
- * (empty zones keep §7.4's internal contested flag — don't confuse the eye) */
-function zoneColor(z: ZoneView): string {
-  if (z.contested && z.owner !== null) return '#e8d24b'
-  return z.owner === 0 ? '#41c4ff' : z.owner === 1 ? '#ff4b3e' : '#5a6a7a'
-}
-
+/** §7.2/§7.4: ownership-colored rings — colors come from render/ui tokens */
 function ZonesView({ zones }: { zones: ZoneView[] }) {
   return (
     <group>
@@ -182,12 +176,12 @@ function UnitMarker({ unit, selected }: { unit: UnitView; selected: boolean }) {
   return (
     <group>
       <group position={[unit.x, unit.y, unit.z]} rotation={[0, -unit.heading, 0]}>
-        <UnitBody kind={unit.kind} color={SIDE_COLORS[unit.owner]} aliveCount={unit.aliveCount} formation={unit.formation} ghost={unit.ghost} />
+        <UnitBody kind={unit.kind} color={sideColor(unit.owner)} aliveCount={unit.aliveCount} formation={unit.formation} ghost={unit.ghost} />
       </group>
       {selected && (
         <mesh position={[unit.x, 14, unit.z]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[RING_RADIUS[unit.kind] - 8, RING_RADIUS[unit.kind], 32]} />
-          <meshBasicMaterial color="#f4f8ff" transparent opacity={0.9} toneMapped={false} depthWrite={false} />
+          <meshBasicMaterial color={COLORS.bright} transparent opacity={0.9} toneMapped={false} depthWrite={false} />
         </mesh>
       )}
     </group>
@@ -523,7 +517,7 @@ function Battle({ state }: { state: MatchState }) {
             top: marquee.y0,
             width: marquee.x1 - marquee.x0,
             height: marquee.y1 - marquee.y0,
-            border: '1px solid #41c4ff',
+            border: `1px solid ${COLORS.accent}`,
             background: 'rgba(65,196,255,0.08)',
             pointerEvents: 'none',
           }}
@@ -546,7 +540,7 @@ function Battle({ state }: { state: MatchState }) {
             fontFamily: "'Segoe UI', system-ui, sans-serif",
             fontSize: 30,
             letterSpacing: 8,
-            color: winner === 1 ? '#ff4b3e' : '#41c4ff',
+            color: sideColor(winner === 1 ? 1 : 0),
             textShadow: '0 0 28px rgba(65,196,255,0.35)',
           }}
         >

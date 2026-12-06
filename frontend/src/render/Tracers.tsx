@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Vector3, type Mesh } from 'three'
 import type { Vec2 } from '../combat'
+import { TRACER_HEX } from './ui'
 
 // §4.1 cosmetic tracers: damage is instant in the sim — these are render-only
 // streaks replaying each tick's real weapon fire along its from→to line.
@@ -43,7 +44,7 @@ function TracerMesh({ fx }: { fx: TracerFx }) {
     dirVec.set(dx, dy, dz)
     if (dirVec.lengthSq() > 0) mesh.quaternion.setFromUnitVectors(X_AXIS, dirVec.normalize())
   })
-  const color = fx.owner === 0 ? '#ffd166' : '#ff8c5a'
+  const color = TRACER_HEX[fx.owner]
   return (
     <mesh ref={ref}>
       <boxGeometry args={[TRACER_LENGTH, 1.6, 1.6]} />

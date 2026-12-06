@@ -4,13 +4,12 @@ import { STRUCTURE_STATS } from '../combat'
 import { kindLabel } from '../combat'
 import type { AiDifficulty, BuildKind, Formation } from '../combat'
 import type { Alert, HudView, MinimapView, RosterEntry } from '../combat'
-import { COLORS, FONT, MONO, btn, label, panel } from './ui'
+import { COLORS, FONT, MONO, SIDE_HEX, btn, label, panel } from './ui'
 
 // §8.6 HUD chrome — dumb components over the pure hud.ts view models.
 // Color/typography tokens come from render/ui.ts; :hover classes in index.css.
 
-const SIDE_HEX = ['#41c4ff', '#ff4b3e', '#5a6a7a'] // blue, red, neutral
-const OWNER_HEX = (owner: 0 | 1 | null): string => (owner === null ? SIDE_HEX[2] : SIDE_HEX[owner])
+const OWNER_HEX = (owner: 0 | 1 | null): string => owner === null ? COLORS.neutral : SIDE_HEX[owner]
 
 const hpFracColor = (f: number): string => (f > 0.5 ? COLORS.ok : f > 0.25 ? COLORS.warn : COLORS.danger)
 
@@ -243,7 +242,7 @@ export function Minimap({ mini, matchTime }: { mini: MinimapView; matchTime: num
     const sx = (x: number): number => ((x + 3000) / 6000) * W
     const sy = (z: number): number => ((z + 2000) / 4000) * H
     ctx.clearRect(0, 0, W, H)
-    ctx.fillStyle = '#060a12'
+    ctx.fillStyle = COLORS.bg
     ctx.fillRect(0, 0, W, H)
     for (const t of TERRAIN) {
       ctx.fillStyle = '#122232'
@@ -266,14 +265,14 @@ export function Minimap({ mini, matchTime }: { mini: MinimapView; matchTime: num
     for (const z of mini.zones) {
       const spec = ZONES.find(s => s.id === z.id)!
       // §7.4: contested only reads yellow when an owned zone is being fought over
-      ctx.strokeStyle = z.contested && z.owner !== null ? '#e8d24b' : OWNER_HEX(z.owner)
+      ctx.strokeStyle = z.contested && z.owner !== null ? COLORS.warn : OWNER_HEX(z.owner)
       ctx.beginPath()
       ctx.arc(sx(spec.x), sy(spec.z), spec.r * 0.05, 0, Math.PI * 2)
       ctx.stroke()
     }
     for (const u of mini.units) {
       const ghostDot = u.ghost
-      ctx.strokeStyle = ghostDot ? '#6f8199' : OWNER_HEX(u.owner as 0 | 1)
+      ctx.strokeStyle = ghostDot ? COLORS.ghost : OWNER_HEX(u.owner as 0 | 1)
       if (ghostDot) {
         // hollow ghost dot + "last seen" age (§5.6 ruling: age = (tick − lastSeenTick)/10)
         ctx.beginPath()
@@ -281,7 +280,7 @@ export function Minimap({ mini, matchTime }: { mini: MinimapView; matchTime: num
         ctx.stroke()
         if (u.lastSeenTick !== undefined) {
           const age = Math.max(0, Math.floor((matchTime - u.lastSeenTick) / 10))
-          ctx.fillStyle = '#6f8199'
+          ctx.fillStyle = COLORS.ghost
           ctx.font = '8px monospace'
           ctx.fillText(`${age}s`, sx(u.x) + 4, sy(u.z) - 3)
         }
@@ -293,7 +292,7 @@ export function Minimap({ mini, matchTime }: { mini: MinimapView; matchTime: num
       }
     }
     for (const base of mini.airfieldHp) {
-      ctx.fillStyle = base.frac > 0.25 ? '#3fae6a' : '#ff4b3e'
+      ctx.fillStyle = base.frac > 0.25 ? COLORS.ok : COLORS.danger
       const bx = base.owner === 0 ? 4 : W - 44
       const by = base.owner === 0 ? H - 8 : 4
       ctx.fillRect(bx, by, 40 * base.frac, 4)
@@ -314,7 +313,7 @@ export function Alerts({ alerts }: { alerts: Alert[] }) {
       {alerts.slice(-3).map(a => (
         <div
           key={`${a.tick}:${a.text}`}
-          style={{ ...panel, position: 'static', padding: '4px 14px', fontSize: 12, background: 'rgba(6,10,18,0.88)', borderLeft: '2px solid #e8d24b' }}
+          style={{ ...panel, position: 'static', padding: '4px 14px', fontSize: 12, background: 'rgba(6,10,18,0.88)', borderLeft: `2px solid ${COLORS.warn}` }}
         >
           {a.text}
         </div>
