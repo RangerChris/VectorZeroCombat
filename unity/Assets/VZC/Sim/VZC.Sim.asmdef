@@ -1,0 +1,7 @@
+{
+    "name": "VZC.Sim",
+    "rootNamespace": "VZC.Sim",
+    "noEngineReferences": true,
+    "autoReferenced": false,
+    "overrideReferences": false
+}

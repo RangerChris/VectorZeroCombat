@@ -1,0 +1,7 @@
+{
+    "name": "VZC.Net",
+    "rootNamespace": "VZC.Net",
+    "noEngineReferences": true,
+    "autoReferenced": false,
+    "overrideReferences": false
+}

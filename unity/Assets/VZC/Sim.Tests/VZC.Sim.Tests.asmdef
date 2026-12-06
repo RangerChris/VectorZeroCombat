@@ -1,0 +1,18 @@
+{
+    "name": "VZC.Sim.Tests",
+    "rootNamespace": "VZC.Sim.Tests",
+    "references": [
+        "VZC.Sim",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ]
+}

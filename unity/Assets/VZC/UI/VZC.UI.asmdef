@@ -1,0 +1,9 @@
+{
+    "name": "VZC.UI",
+    "rootNamespace": "VZC.UI",
+    "references": [
+        "VZC.Sim",
+        "VZC.Presentation",
+        "UnityEngine.UI"
+    ]
+}

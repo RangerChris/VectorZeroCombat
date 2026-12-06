@@ -11,6 +11,25 @@ obj/
 *.suo
 TestResults/
 
+# Unity project (unity/)
+unity/[Ll]ibrary/
+unity/[Tt]emp/
+unity/[Ll]ogs/
+unity/[Oo]bj/
+unity/[Bb]uild/
+unity/[Bb]uilds/
+unity/[Uu]serSettings/
+unity/MemoryCaptures/
+unity/CrashReports/
+unity/[Aa]piUpdaterAssets/
+unity/test-results*.xml
+*.csproj
+*.sln
+*.slnx.meta
+*.pidb.meta
+*.sysinfo
+*.apk
+
 # IDE
 .vs/
 .idea/
