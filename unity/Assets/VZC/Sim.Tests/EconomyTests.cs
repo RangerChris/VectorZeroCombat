@@ -393,13 +393,144 @@ namespace VZC.Sim.Tests
             return list;
         }
 
-        // DEFERRED to the sim module port (need step()'s updateEntity/dock handling and
-        // the winner check): "docked for 3 s, then flies out to the rally point",
-        // "airfield destruction takes precedence over the same-tick fallback",
-        // "the enemy airfield falling the same tick my window completes", "both sides
-        // annihilated on the same tick → draw", and the end-to-end rebuild test.
-        // DEFERRED to the serializer port: the double-run / round-trip §11.4 block and
-        // the zone-state round-trip test. DEFERRED to the commands port: the two
-        // applyCommand("build") routing tests.
+        // --- reactivated: step-driven §6.2/§10.1 tests (sim port complete) ---
+
+        /// <summary>§10.1 tests need one side alive so the fallback fires for exactly the
+        /// side under test (economy.test.ts keepAside).</summary>
+        private static void KeepAside(MatchState s, int owner)
+        {
+            SpawnEntity(s, new SpawnOptions { Owner = owner, Kind = FighterJet, Pos = new Vec2(owner == 0 ? 2000 : -2000, 0) });
+        }
+
+        [Test]
+        public void Docked_for_3_s_then_flies_out_to_the_rally_point()
+        {
+            var s = Isolated(Seed);
+            EnqueueBuild(s, 0, Drone);
+            RunStep(s, 240 + 29); // still docked through tick 268
+            var sq = FindKind(s, 0, Drone);
+            sq.Speed = 0;
+            RunStep(s, 1);
+            Assert.That(sq.DockedUntilTick, Is.Null);
+            Assert.That(sq.OrderQueue[0].Order.Kind, Is.EqualTo("move"));
+            Assert.That(sq.OrderQueue[0].Order.Point.Value.X, Is.EqualTo(0));
+            Assert.That(sq.OrderQueue[0].Order.Point.Value.Z, Is.EqualTo(-1550));
+            RunStep(s, 60);
+            Assert.That(sq.OrderQueue, Is.Empty);
+            Assert.That(sq.OrderState, Is.EqualTo("IDLE"));
+        }
+
+        [Test]
+        public void Thirty_s_of_zero_airframes_and_empty_queue_loses_regardless_of_credits()
+        {
+            var s = Isolated(Seed);
+            KeepAside(s, 1);
+            s.Players[0].Credits = 0; // trickle runs, wallet grows — irrelevant to (a)/(b)
+            RunStep(s, 299);
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.None));
+            Assert.That(s.Players[0].AnnihilationTicks, Is.EqualTo(299));
+            RunStep(s, 1);
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.Player1));
+            Assert.That(s.Players[0].AnnihilationTicks, Is.EqualTo(300));
+        }
+
+        [Test]
+        public void The_annihilation_counter_resets_the_moment_either_condition_breaks()
+        {
+            var s = Isolated(Seed);
+            KeepAside(s, 1);
+            RunStep(s, 299);
+            var f = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = FighterJet, Pos = new Vec2(0, 0) });
+            RunStep(s, 50);
+            s.Entities.Remove(f.Id);
+            RunStep(s, 299); // full window restarts from zero
+            RunStep(s, 1);
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.Player1));
+        }
+
+        [Test]
+        public void A_queued_build_item_breaks_b_and_a_spawned_docked_one_breaks_a()
+        {
+            var s = Isolated(Seed);
+            KeepAside(s, 1);
+            s.Players[0].Credits = 280;
+            Assert.That(EnqueueBuild(s, 0, Drone), Is.True);
+            RunStep(s, 239);
+            Assert.That(s.Players[0].AnnihilationTicks, Is.EqualTo(0)); // queue non-empty throughout
+            RunStep(s, 161); // drone completes (240 ticks), docks: docked counts as alive (§10.1)
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.None));
+            Assert.That(s.Players[0].AnnihilationTicks, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Airfield_destruction_takes_precedence_over_the_same_tick_fallback()
+        {
+            var s = Isolated(Seed);
+            KeepAside(s, 1);
+            RunStep(s, 299);
+            ApplyDamage(s, FindKind(s, 0, Airfield), 9999, 1);
+            RunStep(s, 1);
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.Player1)); // player 0 lost by airfield, not player 1 by fallback
+        }
+
+        [Test]
+        public void The_enemy_airfield_falling_the_same_tick_I_win_by_primary_precedence()
+        {
+            var s = Isolated(Seed);
+            KeepAside(s, 1);
+            RunStep(s, 299);
+            ApplyDamage(s, FindKind(s, 1, Airfield), 9999, 0);
+            RunStep(s, 1);
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.Player0)); // annihilated on paper, but §10.1 primary decides first
+            Assert.That(s.Players[0].AnnihilationTicks, Is.EqualTo(299)); // the fallback never ran on the deciding tick
+        }
+
+        [Test]
+        public void Both_sides_annihilated_on_the_same_tick_is_a_draw()
+        {
+            // an ACTIVE AI escapes annihilation by rebuilding, so the draw rule is
+            // pinned with the rig 'off' (phase-4 note)
+            var s = Isolated(Seed, "off");
+            RunStep(s, 300);
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.Draw));
+        }
+
+        [Test]
+        public void End_to_end_rebuild_inside_the_window_resets_the_counter_and_saves_the_player()
+        {
+            var s = Isolated(Seed);
+            KeepAside(s, 1);
+            RunStep(s, 299); // one tick from losing; trickle has accrued ~3600 → 4010 credits
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.None));
+            Assert.That(EnqueueBuild(s, 0, Drone), Is.True); // rebuild breaks (b) at the next step
+            RunStep(s, 240); // the drone squadron completes and docks
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.None));
+            Assert.That(s.Players[0].AnnihilationTicks, Is.EqualTo(0));
+            RunStep(s, 400); // and the player is alive well past the original window
+            Assert.That(s.Winner, Is.EqualTo(WinnerState.None));
+        }
+
+        [Test]
+        public void A_captured_ownership_change_updates_the_income_stream_deterministically()
+        {
+            MatchState Scripted()
+            {
+                var s = CreateMatch(Seed);
+                var sq = SpawnAt(s, 0, -1600, 0); // inside West, alone
+                for (var t = 0; t < 560; t++)
+                {
+                    // holder deleted at 520: West is captured (~tick 499) and pays out 20+ ticks
+                    if (t == 520) s.Entities.Remove(sq.Id);
+                    Sim.Step(s, new List<Command>());
+                }
+                return s;
+            }
+            var a = Scripted();
+            var b = Scripted();
+            Assert.That(CanonicalJson.SerializeState(b), Is.EqualTo(CanonicalJson.SerializeState(a)));
+            // contested but never recaptured — an empty owned zone keeps its owner (§7.4)
+            Assert.That(ZoneOf(a, "W").Owner, Is.EqualTo(0));
+            Assert.That(a.Players[0].Credits, Is.GreaterThan(a.Players[1].Credits)); // West paid out
+        }
     }
 }

@@ -384,9 +384,22 @@ namespace VZC.Sim.Tests
             Assert.That(IsSquadron(SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = Drone, Pos = new Vec2(0, 0) })), Is.True);
         }
 
-        // DEFERRED: "ghost round-trips through serialization" and the round-trip half of
-        // "re-detection refreshes the stamp" — the serializer port. Also deferred: the
-        // fire-phase AA-suppression test ("a jammer turns an AA battery OFF inside 1400;
-        // just outside it fires again", hp deltas) — pin via the firePhase tests.
+        [Test]
+        public void A_jammer_turns_an_AA_battery_off_inside_1400_just_outside_it_fires_again()
+        {
+            var s = Arena(Seed);
+            SpawnEntity(s, new SpawnOptions { Owner = 1, Kind = AaBattery, Pos = new Vec2(0, -350) });
+            var bomber = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = StealthBomber, Pos = new Vec2(200, -350) });
+            var jam = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = EwJammer, Pos = new Vec2(1399.9, -350) });
+            RunStep(s, 30);
+            Assert.That(bomber.Hp, Is.EqualTo(90)); // suppressed: the battery fires nothing
+            jam.Pos = new Vec2(1400.1, -350); // just outside the jam circle
+            RunStep(s, 30);
+            Assert.That(bomber.Hp, Is.LessThan(90)); // battery live again (750 × 0.3 ≥ 200)
+        }
+
+        // DEFERRED: the fire-phase AA-suppression hp test above is now REACTIVATED
+        // (step() ported); the only remaining deferrals from this file were the
+        // detection round-trips, which the CanonicalJson port covered.
     }
 }

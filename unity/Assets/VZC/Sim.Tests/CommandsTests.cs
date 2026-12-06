@@ -8,6 +8,7 @@
 // economy port ("the airfield itself is not buildable via applyCommand",
 // "build routes through applyCommand").
 
+using System.Collections.Generic;
 using NUnit.Framework;
 using VZC.Sim;
 using static VZC.Sim.Commands;
@@ -298,10 +299,95 @@ namespace VZC.Sim.Tests
             Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "build" }), Is.False); // no payload
         }
 
-        // DEFERRED to the sim port (order state machine runs inside step()): §8.8
-        // retained-state tests ("MOVING resumes its route", "the ENGAGING latch pauses
-        // and resumes", "a locked target that died while paused"), "hold interrupts the
-        // in-progress order immediately", and the §8.7 retreat state-machine tests of
-        // phase3-commands.test.ts, plus its §11.4 serialization block.
+        // --- reactivated: §8.8 retained-state tests (step-driven) ---
+
+        [Test]
+        public void Retained_state_an_interrupted_MOVING_order_resumes_its_route()
+        {
+            var s = Arena(Seed);
+            // fog era: the manual attack needs a detected target — the parked bomber is
+            // exposure-rigged (§5.2 0.6 row) and rides inside the fighter's 900 radar
+            var mover = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = FighterJet, Pos = new Vec2(0, -350) });
+            var parked = SpawnEntity(s, new SpawnOptions { Owner = 1, Kind = StealthBomber, Pos = new Vec2(500, -350) });
+            parked.ExposedUntilTick = 1_000_000_000; // exposure rig for a parked target
+            ApplyCommand(s, new Command { PlayerId = 0, Kind = "move", UnitIds = { mover.Id }, Point = new Vec2(2000, -350) });
+            RunStep(s, 20);
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "attack", UnitIds = { mover.Id }, TargetId = parked.Id }), Is.True);
+            Assert.That(mover.OrderQueue[0].Order.Kind, Is.EqualTo("attack"), "manual attack inserted at the FRONT");
+            Assert.That(mover.OrderQueue[1].Order.Kind, Is.EqualTo("move"));
+            Assert.That(mover.OrderQueue[1].State, Is.EqualTo("MOVING"), "the in-progress route keeps its MOVING state (§8.8)");
+            Assert.That(mover.OrderState, Is.EqualTo("IDLE")); // paused: control hands to the inserted order at once
+            RunStep(s, 400);
+            Assert.That(s.Entities.ContainsKey(parked.Id), Is.False, "the side trip actually happened");
+            Assert.That(mover.OrderQueue, Is.Empty);
+            Assert.That(World.Distance(mover.Pos, new Vec2(2000, -350)), Is.LessThan(15), "route resumed and completed");
+        }
+
+        [Test]
+        public void Retained_state_the_ENGAGING_disengage_latch_pauses_and_resumes()
+        {
+            var s = Arena(Seed);
+            var mover = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = FighterJet, Pos = new Vec2(0, -350) });
+            // a parked bomber never returns fire and never auto-engages: the attackMove
+            // along the route engages it, and the 3 s latch starts when it dies
+            var parked = SpawnEntity(s, new SpawnOptions { Owner = 1, Kind = StealthBomber, Pos = new Vec2(400, -350) });
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "attackMove", UnitIds = { mover.Id }, Point = new Vec2(2000, -350) }), Is.True);
+            var latchTick = -1;
+            for (var t = 0; t < 300 && latchTick < 0; t++)
+            {
+                Sim.Step(s, new List<Command>());
+                if (mover.LostTargetSinceTick.HasValue) latchTick = mover.LostTargetSinceTick.Value;
+            }
+            Assert.That(latchTick, Is.GreaterThanOrEqualTo(0), "the duel reached the disengage-latch phase");
+            Assert.That(s.Entities.ContainsKey(parked.Id), Is.False);
+            Assert.That(mover.OrderState, Is.EqualTo("ENGAGING"));
+            // issue a manual order mid-engagement: state + latch are retained on the pushed-back head
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "move", UnitIds = { mover.Id }, Point = new Vec2(300, -350) }), Is.True);
+            Assert.That(mover.OrderQueue[0].Order.Kind, Is.EqualTo("move"));
+            Assert.That(mover.OrderQueue[1].Order.Kind, Is.EqualTo("attackMove"), "the attackMove is retained, not discarded");
+            Assert.That(mover.OrderQueue[1].State, Is.EqualTo("ENGAGING"));
+            Assert.That(mover.OrderQueue[1].LostTargetSinceTick, Is.EqualTo(latchTick), "the latch is part of the retained state");
+            // the short nearby move completes; the resumed engagement must not reset its clock
+            for (var i = 0; i < 60 && mover.OrderQueue[0].Order.Kind == "move"; i++) Sim.Step(s, new List<Command>());
+            Assert.That(mover.OrderQueue[0].State, Is.Null, "retained state is consumed on resume");
+            Assert.That(mover.OrderState, Is.EqualTo("ENGAGING"), "resumed the paused ENGAGING with the latch intact");
+            Assert.That(mover.LostTargetSinceTick, Is.EqualTo(latchTick), "the latch was NOT restarted from zero on resume");
+            RunStep(s, 500); // latch elapses → back to the route (§8.3), then the attackMove completes
+            Assert.That(mover.OrderQueue, Is.Empty);
+            Assert.That(World.Distance(mover.Pos, new Vec2(2000, -350)), Is.LessThan(15), "route resumed and completed");
+        }
+
+        [Test]
+        public void A_locked_target_that_died_while_popped_resumes_on_target_dead()
+        {
+            var s = Arena(Seed);
+            var f = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = FighterJet, Pos = new Vec2(0, -350) });
+            var foe = SpawnEntity(s, new SpawnOptions { Owner = 1, Kind = FighterJet, Pos = new Vec2(850, -350) }); // inside the 900 radar: a valid (detectable) lock
+            Sim.Step(s, new List<Command>()); // fog: one detection pass so the freshly spawned foe is visible
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "attack", UnitIds = { f.Id }, TargetId = foe.Id }), Is.True);
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "move", UnitIds = { f.Id }, Point = new Vec2(500, -350) }), Is.True);
+            Assert.That(f.OrderQueue[1].Order.Kind, Is.EqualTo("attack"), "the attack (with its target lock) is pushed back");
+            s.Entities.Remove(foe.Id); // the locked target dies while paused
+            for (var t = 0; t < 100 && f.OrderQueue.Count > 0; t++) Sim.Step(s, new List<Command>());
+            Assert.That(f.OrderQueue, Is.Empty, "the dead-lock attack popped on resume");
+            Assert.That(f.OrderState, Is.EqualTo("IDLE"));
+        }
+
+        [Test]
+        public void Hold_interrupts_the_in_progress_order_immediately_instead_of_queueing()
+        {
+            var s = Arena(Seed);
+            var f = SpawnEntity(s, new SpawnOptions { Owner = 0, Kind = FighterJet, Pos = new Vec2(0, 0) });
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "move", UnitIds = { f.Id }, Point = new Vec2(2000, 0) }), Is.True);
+            RunStep(s, 30);
+            Assert.That(f.OrderState, Is.EqualTo("MOVING"));
+            Assert.That(ApplyCommand(s, new Command { PlayerId = 0, Kind = "hold", UnitIds = { f.Id } }), Is.True);
+            Assert.That(f.OrderQueue.Count, Is.EqualTo(1), "the in-progress move is aborted, not pushed back");
+            Assert.That(f.OrderQueue[0].Order.Kind, Is.EqualTo("hold"));
+            Assert.That(f.OrderState, Is.EqualTo("IDLE"), "interrupt takes effect immediately");
+            var start = f.Pos;
+            RunStep(s, 30);
+            Assert.That(World.Distance(f.Pos, start), Is.LessThan(20), "unit parks (only settle-stop drift)");
+        }
     }
 }

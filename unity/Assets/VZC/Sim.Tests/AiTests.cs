@@ -319,9 +319,50 @@ namespace VZC.Sim.Tests
             Assert.That(StrikeKey(AaBattery, new Vec2(-100.5, 2.4)), Is.EqualTo("aaBattery:-100:2"));
         }
 
-        // DEFERRED to the sim port: "the AI acts by itself inside step()", the AUTO-class
-        // half of "group orders use the AUTO order class", the serializeState round-trip
-        // of AiState, "same seed → bit-identical AI behavior", and the 400 s economy
-        // sanity run (all need step()/serialization).
+        // --- reactivated: step-driven §9.2 cadence + §8.8 AUTO class ---
+
+        [Test]
+        public void The_AI_acts_by_itself_inside_step_with_zero_player_input()
+        {
+            var s = CreateMatch(Seed, "medium");
+            s.Players[1].Credits = 5000;
+            // decisions exactly at cadence boundaries; builds take ≥ 240 ticks so the
+            // queue only ever grows inside this window
+            var grew = new bool[25];
+            for (var i = 0; i < 25; i++)
+            {
+                var before = s.Players[1].BuildQueue.Count;
+                Sim.Step(s, new List<Command>());
+                grew[i] = s.Players[1].BuildQueue.Count > before;
+            }
+            var decided = new List<int>();
+            for (var i = 0; i < grew.Length; i++)
+            {
+                if (grew[i]) decided.Add(i);
+            }
+            Assert.That(decided, Is.EqualTo(new[] { 0, 10, 20 })); // decisions at t=0/10/20; the t=0 build is legal (idle economy)
+        }
+
+        [Test]
+        public void Group_orders_enqueue_as_the_AUTO_order_class()
+        {
+            var s = CreateMatch(Seed, "hard");
+            Own(s, Helicopter, 0, 1200, 0); // 600 from red base — detected by radar 700
+            Detection.UpdateDetection(s);
+            s.Tick = 60;
+            Sim.Step(s, new List<Command>()); // the AI's defend group order applies as AUTO
+            var sawAuto = false;
+            foreach (var id in SortedIds(s))
+            {
+                var e = s.Entities[id];
+                if (e.Owner != 1 || e.OrderQueue.Count == 0) continue;
+                if (e.OrderQueue[0].Cls == OrderClassValues.Auto && e.OrderQueue[0].Order.Kind == "attackMove") sawAuto = true;
+            }
+            Assert.That(sawAuto, Is.True); // AI-issued orders enter the queue tail-first as AUTO (§8.8)
+        }
+
+        // DEFERRED: none — the AUTO-class test above and the §9.2 cadence test were
+        // reactivated; the serialization/determinism economy tests moved to
+        // CanonicalJsonTests.
     }
 }

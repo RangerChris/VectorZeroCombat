@@ -27,6 +27,13 @@ namespace VZC.Sim.Tests
             return s;
         }
 
+        /// <summary>Full-tick run helper: step() N times with empty input.</summary>
+        public static void RunStep(MatchState s, int ticks)
+        {
+            var none = new List<Command>();
+            for (var t = 0; t < ticks; t++) Sim.Step(s, none);
+        }
+
         /// <summary>Reduced tick for economy-level tests: events cleared, economy accrued,
         /// zones processed (at the pre-increment tick, matching step()'s order), tick advanced.
         /// The full pipeline (orders/movement/detection/fire/bombs/winner) lives in Sim.step.</summary>
