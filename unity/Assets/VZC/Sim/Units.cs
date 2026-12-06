@@ -174,7 +174,7 @@ namespace VZC.Sim
                     while (entity.OrderQueue.Count > QueueMax) entity.OrderQueue.RemoveAt(entity.OrderQueue.Count - 1);
                     return true;
                 }
-                entity.OrderQueue.RemoveAt(0); // discarded, not pushed back (§8.8)
+                if (entity.OrderQueue.Count > 0) entity.OrderQueue.RemoveAt(0); // discarded, not pushed back (§8.8); TS shift() is a no-op on empty
                 entity.StrikeImpact = null;
                 entity.OrderQueue.Insert(0, new OrderEntry { Order = order, Cls = cls });
                 entity.OrderState = "IDLE";
@@ -199,7 +199,7 @@ namespace VZC.Sim
         /// retained state, if any (§8.8); an empty queue parks the unit.</summary>
         public static void PopOrderEntry(Entity entity)
         {
-            entity.OrderQueue.RemoveAt(0);
+            if (entity.OrderQueue.Count > 0) entity.OrderQueue.RemoveAt(0); // TS shift() is a no-op on empty
             entity.EngageAnchor = null;
             entity.StrikeImpact = null;
             if (entity.OrderQueue.Count == 0)

@@ -11,50 +11,9 @@ namespace VZC.Sim.Tests
 {
     internal static class TestMatch
     {
-        // player-0 starting row behind the airfield; player 1 gets the point mirror
-        private static readonly (string Kind, double X, double Z)[] Phase1Start =
-        {
-            (Kinds.Awacs, -1200, -1900),
-            (Kinds.EwJammer, -900, -1900),
-            (Kinds.FighterJet, -600, -1900),
-            (Kinds.FighterJet, -300, -1900),
-            (Kinds.Drone, 0, -1950),
-            (Kinds.Helicopter, 300, -1900),
-            (Kinds.Interceptor, 600, -1900),
-            (Kinds.StealthBomber, 900, -1900),
-        };
-
         public static MatchState CreateMatch(uint[] seed, string difficulty = "medium")
         {
-            var state = new MatchState
-            {
-                Seed = seed,
-                Players = new[]
-                {
-                    new PlayerState { Credits = 400 },
-                    new PlayerState { Credits = 400 },
-                },
-                NextEntityId = 1,
-                Ai = new AiState { Difficulty = difficulty },
-            };
-            foreach (var z in Zones) state.Zones.Add(new ZoneState { Id = z.Id });
-            for (var player = 0; player <= 1; player++)
-            {
-                SpawnEntity(state, new SpawnOptions { Owner = player, Kind = Kinds.Airfield, Pos = AirfieldPos[player] });
-                SpawnEntity(state, new SpawnOptions { Owner = player, Kind = Kinds.AaBattery, Pos = AaPos[player] });
-                // point-mirror through the origin (§7.1)
-                foreach (var (kind, x, z) in Phase1Start)
-                {
-                    var side = player == 0 ? 1 : -1;
-                    SpawnEntity(state, new SpawnOptions
-                    {
-                        Owner = player,
-                        Kind = kind,
-                        Pos = new Vec2(x * side, z * side),
-                    });
-                }
-            }
-            return state;
+            return Sim.CreateMatch(seed, difficulty); // the sim module's own CreateMatch now
         }
 
         /// <summary>Starter airframes removed, structures kept (economy.test.ts isolated()).</summary>
