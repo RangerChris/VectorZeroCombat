@@ -1,0 +1,91 @@
+/* Vector Zero Combat — HUD chrome (design.md §8.6 look & feel).
+   Inline styles can't express :hover, so interactive pieces live here;
+   colors come from render/ui.ts tokens — keep the two in sync. */
+
+@layer base {
+  :root {
+    --vzc-bg: #060a12;
+    --vzc-panel: rgba(9, 16, 27, 0.82);
+    --vzc-panel-edge: #1d3a56;
+    --vzc-accent: #41c4ff;
+    --vzc-accent-dim: #2d6ca4;
+    --vzc-text: #cfe3f5;
+    --vzc-dim: #7c93ac;
+    --vzc-bright: #f4f8ff;
+    --vzc-warn: #e8d24b;
+    --vzc-danger: #ff4b3e;
+  }
+
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--vzc-bg);
+  }
+
+  #root {
+    height: 100%;
+  }
+}
+
+/* --- panels ------------------------------------------------------------- */
+
+.vzc-panel {
+  background: linear-gradient(165deg, rgba(13, 24, 39, 0.88), rgba(6, 10, 18, 0.84));
+  border: 1px solid var(--vzc-panel-edge);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(120, 180, 240, 0.08);
+  backdrop-filter: blur(4px);
+}
+
+.vzc-label {
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--vzc-dim);
+}
+
+/* --- buttons ------------------------------------------------------------ */
+
+.vzc-btn {
+  font-family: inherit;
+  color: var(--vzc-text);
+  background: linear-gradient(180deg, #101c2c, #0b1523);
+  border: 1px solid var(--vzc-panel-edge);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms, color 120ms;
+}
+
+.vzc-btn:hover:not(:disabled) {
+  border-color: var(--vzc-accent-dim);
+  background: linear-gradient(180deg, #14243a, #0e1a2b);
+}
+
+.vzc-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.vzc-btn.sel {
+  color: var(--vzc-bright);
+  border-color: var(--vzc-accent);
+  background: rgba(65, 196, 255, 0.14);
+  box-shadow: 0 0 10px rgba(65, 196, 255, 0.18);
+}
+
+/* --- scrollbars (roster strip / selection list) -------------------------- */
+
+.vzc-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+.vzc-scroll::-webkit-scrollbar-track {
+  background: rgba(13, 24, 39, 0.6);
+  border-radius: 3px;
+}
+.vzc-scroll::-webkit-scrollbar-thumb {
+  background: #2d6ca4;
+  border-radius: 3px;
+}

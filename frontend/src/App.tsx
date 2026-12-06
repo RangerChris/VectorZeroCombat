@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Grid, OrbitControls } from '@react-three/drei'
+import { OrbitControls } from '@react-three/drei'
 import { getAirframe, createMatch, step, isStructure, visibleStateFor } from './combat'
 import type { Shot } from './combat'
-import { CLOUDS, DT, NO_FLY_ZONES, TERRAIN, ZONES } from './combat'
+import { DT, ZONES } from './combat'
 import { alertView, hudView, minimapView } from './combat'
 import { MOUSE, Vector3 } from 'three'
+import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing'
 import { Lights, UnitBody } from './render/models'
+import { World } from './render/World'
 import { wasdDisplacement, type KeyState } from './render/navigation'
 import { TracersView, type TracerFx } from './render/Tracers'
+import { ExplosionsView, LiveRing, type ExplosionFx } from './render/Fx'
 import { Alerts, BuildBar, DifficultySelector, Minimap, SelectionPanel, UnitRoster } from './render/Hud'
 import type { AirframeKind, Alert, BuildKind } from './combat'
 import type { Command, CommandKind, EntityKind, Formation, MatchState, PlayerId, Vec2, WreckView } from './combat'
@@ -154,18 +157,23 @@ function zoneColor(z: ZoneView): string {
 function ZonesView({ zones }: { zones: ZoneView[] }) {
   return (
     <group>
-      {zones.map(z => (
-        <group key={z.id}>
-          <mesh position={[z.x, 10, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[z.r - 14, z.r, 32]} />
-            <meshBasicMaterial color={zoneColor(z)} transparent opacity={0.8} />
-          </mesh>
-          <mesh position={[z.x, 4, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[z.r, 32]} />
-            <meshBasicMaterial color={zoneColor(z)} transparent opacity={z.owner === null ? 0.06 : 0.16} depthWrite={false} />
-          </mesh>
-        </group>
-      ))}
+      {zones.map(z => {
+        const color = zoneColor(z)
+        return (
+          <group key={z.id}>
+            <mesh position={[z.x, 18, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[z.r - 14, z.r, 40]} />
+              <meshBasicMaterial color={color} transparent opacity={0.85} toneMapped={false} depthWrite={false} />
+            </mesh>
+            {/* contested: the pulse overlay breathes while you fight for it */}
+            {z.contested && z.owner !== null && <LiveRing color={color} r={z.r} />}
+            <mesh position={[z.x, 12, z.z]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[z.r, 40]} />
+              <meshBasicMaterial color={color} transparent opacity={z.owner === null ? 0.06 : 0.14} depthWrite={false} />
+            </mesh>
+          </group>
+        )
+      })}
     </group>
   )
 }
@@ -177,9 +185,9 @@ function UnitMarker({ unit, selected }: { unit: UnitView; selected: boolean }) {
         <UnitBody kind={unit.kind} color={SIDE_COLORS[unit.owner]} aliveCount={unit.aliveCount} formation={unit.formation} ghost={unit.ghost} />
       </group>
       {selected && (
-        <mesh position={[unit.x, 2, unit.z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[RING_RADIUS[unit.kind] - 8, RING_RADIUS[unit.kind], 24]} />
-          <meshBasicMaterial color="#f4f8ff" transparent opacity={0.9} />
+        <mesh position={[unit.x, 14, unit.z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[RING_RADIUS[unit.kind] - 8, RING_RADIUS[unit.kind], 32]} />
+          <meshBasicMaterial color="#f4f8ff" transparent opacity={0.9} toneMapped={false} depthWrite={false} />
         </mesh>
       )}
     </group>
@@ -191,9 +199,9 @@ function WrecksView({ wrecks }: { wrecks: WreckView[] }) {
   return (
     <group>
       {wrecks.map(w => (
-        <mesh key={w.id} position={[w.pos.x, 8, w.pos.z]} scale={[1, 0.3, 0.8]}>
+        <mesh key={w.id} position={[w.pos.x, 10, w.pos.z]} scale={[1, 0.3, 0.8]}>
           <octahedronGeometry args={[55]} />
-          <meshStandardMaterial color={SIDE_COLORS[w.owner]} flatShading roughness={0.9} transparent opacity={0.45} />
+          <meshStandardMaterial color="#2c3744" flatShading roughness={1} emissive="#ff5a1e" emissiveIntensity={0.18} toneMapped={false} transparent opacity={0.5} />
         </mesh>
       ))}
     </group>
@@ -207,41 +215,6 @@ function BombsView({ bombs }: { bombs: BombView[] }) {
         <mesh key={i} position={[b.x, 500, b.z]} rotation={[0, 0, -Math.PI / 2]}>
           <cylinderGeometry args={[5, 5, 22, 8]} />
           <meshStandardMaterial color="#ffd166" flatShading roughness={0.6} emissive="#7a5b10" />
-        </mesh>
-      ))}
-    </group>
-  )
-}
-
-function MapDecor() {
-  return (
-    <group>
-      {TERRAIN.map((t, i) => (
-        <mesh key={`t${i}`} position={[t.x, 400, t.z]}>
-          <coneGeometry args={[t.r, 800, 7]} />
-          <meshStandardMaterial color="#24405c" flatShading roughness={1} />
-        </mesh>
-      ))}
-      {CLOUDS.map((c, i) => (
-        <group key={`c${i}`} position={[c.x, 700, c.z]}>
-          {/* puff cluster standing in for the flat-disc cloud zones */}
-          {[
-            [0, 0, 0, 1],
-            [c.r * 0.5, 10, c.r * 0.3, 0.7],
-            [-c.r * 0.45, -6, -c.r * 0.25, 0.65],
-            [-c.r * 0.2, 4, c.r * 0.5, 0.55],
-          ].map(([dx, dy, dz, s], j) => (
-            <mesh key={j} position={[dx, dy, dz]} scale={[s, s * 0.6, s]}>
-              <icosahedronGeometry args={[c.r * 0.5, 1]} />
-              <meshStandardMaterial color="#9fc7e8" flatShading roughness={1} transparent opacity={0.55} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-      {NO_FLY_ZONES.map((n, i) => (
-        <mesh key={`n${i}`} position={[n.x, 30, n.z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[n.r - 12, n.r, 32]} />
-          <meshBasicMaterial color="#ff4b3e" transparent opacity={0.75} />
         </mesh>
       ))}
     </group>
@@ -316,7 +289,10 @@ function Controls() {
     controls.update()
   })
 
-  return <OrbitControls makeDefault enableDamping dampingFactor={0.2} />
+  return (
+    <OrbitControls makeDefault enableDamping dampingFactor={0.2}
+      minDistance={600} maxDistance={16000} maxPolarAngle={Math.PI * 0.47} />
+  )
 }
 
 // --- input ----------------------------------------------------------------
@@ -457,6 +433,10 @@ function Battle({ state }: { state: MatchState }) {
   const [alerts, setAlerts] = useState<Alert[]>([])
   const [tracers, setTracers] = useState<TracerFx[]>([])
   const tracerKey = useRef(0)
+  const [explosions, setExplosions] = useState<ExplosionFx[]>([])
+  const explosionKey = useRef(0)
+  // §5.6: a brand-new wreck = a kill = one explosion flash (render-only diff)
+  const seenWrecks = useRef<Set<number>>(new Set())
   const selectedSet = useMemo(() => new Set(selected), [selected])
 
   const handleOrder = (kind: CommandKind, payload: { point?: Vec2; targetId?: number }) => {
@@ -485,11 +465,26 @@ function Battle({ state }: { state: MatchState }) {
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
-      <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }}>
-        <color attach="background" args={['#060a12']} />
+      <Canvas camera={{ position: [0, 2600, 3200], fov: 50, near: 1, far: 60000 }} shadows>
+        <color attach="background" args={['#0a1420']} />
+        <fogExp2 attach="fog" args={['#0d1830', 0.000042]} />
         <Lights />
+        <World />
         <SimLoop state={state} pendingRef={pendingRef} onView={setUnits} onZones={setZones}
-          onWrecks={setWrecks} onBombs={setBombs}
+          onWrecks={ws => {
+            setWrecks(ws)
+            const fresh = ws.filter(w => !seenWrecks.current.has(w.id))
+            if (fresh.length > 0) {
+              for (const w of fresh) seenWrecks.current.add(w.id)
+              setExplosions(prev => [...prev, ...fresh.map(w => ({
+                key: ++explosionKey.current,
+                x: w.pos.x,
+                z: w.pos.z,
+                born: performance.now(),
+              }))].slice(-40))
+            }
+          }}
+          onBombs={setBombs}
           onShots={shots => setTracers(prev => {
             if (shots.length === 0) return prev
             const add = shots.map(sh => ({
@@ -504,24 +499,21 @@ function Battle({ state }: { state: MatchState }) {
             return [...prev, ...add].slice(-120)
           })}
           onAlerts={next => setAlerts(prev => mergeAlerts(prev, next))} />
-        <Grid
-          infiniteGrid
-          cellSize={100}
-          sectionSize={500}
-          fadeDistance={9000}
-          cellColor="#132a40"
-          sectionColor="#2d6ca4"
-        />
-        <MapDecor />
         <ZonesView zones={zones} />
         <WrecksView wrecks={wrecks} />
         <BombsView bombs={bombs} />
         <TracersView tracers={tracers} onGc={expired => setTracers(prev => prev.filter(t => !expired.includes(t.key)))} />
+        <ExplosionsView explosions={explosions} onGc={expired => setExplosions(prev => prev.filter(e => !expired.includes(e.key)))} />
         {units.map(u => (
           <UnitMarker key={u.id} unit={u} selected={selectedSet.has(u.id)} />
         ))}
         <Interaction units={units.filter(u => !u.ghost)} onSelect={setSelected} onOrder={handleOrder} onMarquee={setMarquee} />
         <Controls />
+        {/* twilight look: bright emissives bloom, corners fall off into the dark */}
+        <EffectComposer multisampling={4}>
+          <Bloom mipmapBlur luminanceThreshold={0.22} luminanceSmoothing={0.15} intensity={0.9} />
+          <Vignette offset={0.25} darkness={0.55} />
+        </EffectComposer>
       </Canvas>
       {marquee && (
         <div
@@ -551,12 +543,14 @@ function Battle({ state }: { state: MatchState }) {
             top: 20,
             left: '50%',
             transform: 'translateX(-50%)',
-            color: '#f4f8ff',
-            fontFamily: 'monospace',
-            fontSize: 22,
+            fontFamily: "'Segoe UI', system-ui, sans-serif",
+            fontSize: 30,
+            letterSpacing: 8,
+            color: winner === 1 ? '#ff4b3e' : '#41c4ff',
+            textShadow: '0 0 28px rgba(65,196,255,0.35)',
           }}
         >
-          {winner === 'draw' ? 'DRAW' : winner === 0 ? 'VICTORY' : 'DEFEAT'}
+          {winner === 'draw' ? 'STALEMATE' : winner === 0 ? 'VICTORY' : 'DEFEAT'}
         </div>
       )}
     </div>

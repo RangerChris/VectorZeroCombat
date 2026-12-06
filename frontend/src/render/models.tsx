@@ -3,6 +3,16 @@ import { useFrame } from '@react-three/fiber'
 import type { Group, Mesh } from 'three'
 import type { EntityKind, Formation } from '../combat'
 
+/** Re-flag meshes for shadows so models stay declarative (one traversal) */
+function flagShadows(g: Group | null, enabled = true): void {
+  g?.traverse(o => {
+    if ((o as Mesh).isMesh) {
+      o.castShadow = enabled
+      o.receiveShadow = enabled
+    }
+  })
+}
+
 // Low-poly solid render models (art direction, design.md §1): every kind is
 // procedurally built from stock geometry so it reads as what it represents.
 // No textures, no imported assets. Models are built nose-forward = +X, which
@@ -12,8 +22,20 @@ function Skin({ color, ghost = false, opacity = 1 }: { color: string; ghost?: bo
   const o = ghost ? 0.35 : opacity
   return (
     // ghost: gray semi-transparent solid silhouette (§5.6)
-    <meshStandardMaterial color={ghost ? '#6f8199' : color} flatShading roughness={0.85} metalness={0.1} transparent={o < 1} opacity={o} />
+    <meshStandardMaterial
+      color={ghost ? '#6f8199' : color}
+      flatShading
+      roughness={0.55}
+      metalness={0.25}
+      transparent={o < 1}
+      opacity={o}
+    />
   )
+}
+
+/** Hot engine/exhaust nub — toneMapped=false so bloom picks it up (design §1: no textures, just light) */
+export function EngineGlow({ color }: { color: string }) {
+  return <meshBasicMaterial color={color} toneMapped={false} />
 }
 
 /** Cosmetic-only spin around Y (rotors, radar dishes) — never sim state */
@@ -56,8 +78,9 @@ function DroneMesh({ color, ghost, s = 1 }: { color: string; ghost?: boolean; s?
   )
 }
 
-/** Shared jet fuselage: cylinder body along X + nose cone */
-function Fuselage({ color, ghost, r = 6, len = 80 }: { color: string; ghost?: boolean; r?: number; len?: number }) {
+/** Shared jet fuselage: cylinder body along X + nose cone; `glow` adds a hot
+ * exhaust nub at the tail (-X) that reads as a running engine under bloom */
+function Fuselage({ color, ghost, r = 6, len = 80, glow = true }: { color: string; ghost?: boolean; r?: number; len?: number; glow?: boolean }) {
   return (
     <group>
       <mesh rotation={[0, 0, Math.PI / 2]}>
@@ -68,6 +91,12 @@ function Fuselage({ color, ghost, r = 6, len = 80 }: { color: string; ghost?: bo
         <coneGeometry args={[r, r * 2.4, 8]} />
         <Skin color={color} ghost={ghost} />
       </mesh>
+      {glow && (
+        <mesh position={[-(len / 2) - 1.5, 0, 0]}>
+          <sphereGeometry args={[r * 0.42, 8, 8]} />
+          <EngineGlow color="#8fd4ff" />
+        </mesh>
+      )}
     </group>
   )
 }
@@ -130,14 +159,24 @@ function HelicopterMesh({ color, ghost }: { color: string; ghost?: boolean }) {
         <boxGeometry args={[10, 13, 2]} />
         <Skin color={color} ghost={ghost} />
       </mesh>
-      {/* main rotor: mast + spinning disc blades */}
+      {/* main rotor: mast + blur disc + two thin spinning blades */}
       <mesh position={[0, 12, 0]}>
         <cylinderGeometry args={[1.5, 1.5, 6, 6]} />
         <Skin color="#2a3644" ghost={ghost} />
       </mesh>
-      <mesh ref={rotor} position={[0, 15.5, 0]}>
-        <boxGeometry args={[56, 0.8, 5]} />
+      {/* translucent disc = motion-blurred rotor sweep (§1: light, not texture) */}
+      <mesh position={[0, 15.2, 0]}>
+        <cylinderGeometry args={[29, 29, 0.8, 24]} />
+        <meshStandardMaterial color="#5b7391" transparent opacity={ghost ? 0.12 : 0.22} roughness={1} />
+      </mesh>
+      <mesh ref={rotor} position={[0, 15.8, 0]}>
+        <boxGeometry args={[58, 0.6, 4]} />
         <Skin color="#2a3644" ghost={ghost} />
+      </mesh>
+      {/* tail rotor glow: running engine */}
+      <mesh position={[-46, 2, 0]}>
+        <sphereGeometry args={[2.4, 8, 8]} />
+        <EngineGlow color="#8fd4ff" />
       </mesh>
     </group>
   )
@@ -349,47 +388,69 @@ export interface UnitBodyProps {
   ghost?: boolean
 }
 
-/** Full-own solid body per entity kind (replaces the phase-1 wireframe Body) */
+/** Full-own solid body per entity kind (replaces the phase-1 wireframe Body).
+ * Shadow flags are stamped by one traversal; ghosts never cast (they're not real). */
 export function UnitBody({ kind, color, aliveCount, formation, ghost = false }: UnitBodyProps) {
-  switch (kind) {
-    case 'drone':
-      return (
-        <group>
-          {droneOffsets(formation ?? 'wedge', aliveCount).map(([behind, lateral], i) => (
-            <group key={i} position={[behind, 0, lateral]}>
-              <DroneMesh color={color} ghost={ghost} s={i === 0 ? 1.4 : 1} />
-            </group>
-          ))}
-        </group>
-      )
-    case 'fighterJet':
-    case 'interceptor':
-      return <JetMesh color={color} ghost={ghost} kind={kind} />
-    case 'helicopter':
-      return <HelicopterMesh color={color} ghost={ghost} />
-    case 'stealthBomber':
-      return <StealthBomberMesh color={color} ghost={ghost} />
-    case 'awacs':
-      return <AwacsMesh color={color} ghost={ghost} />
-    case 'ewJammer':
-      return <EwJammerMesh color={color} ghost={ghost} />
-    case 'aaBattery':
-      return <AaBatteryMesh color={color} ghost={ghost} />
-    case 'radarStation':
-      return <RadarStationMesh color={color} ghost={ghost} />
-    case 'supplyDepot':
-      return <SupplyDepotMesh color={color} ghost={ghost} />
-    case 'airfield':
-      return <AirfieldMesh color={color} ghost={ghost} />
-  }
+  return (
+    <group ref={g => flagShadows(g, !ghost)}>
+      {(() => {
+        switch (kind) {
+          case 'drone':
+            return (
+              <group>
+                {droneOffsets(formation ?? 'wedge', aliveCount).map(([behind, lateral], i) => (
+                  <group key={i} position={[behind, 0, lateral]}>
+                    <DroneMesh color={color} ghost={ghost} s={i === 0 ? 1.4 : 1} />
+                  </group>
+                ))}
+              </group>
+            )
+          case 'fighterJet':
+          case 'interceptor':
+            return <JetMesh color={color} ghost={ghost} kind={kind} />
+          case 'helicopter':
+            return <HelicopterMesh color={color} ghost={ghost} />
+          case 'stealthBomber':
+            return <StealthBomberMesh color={color} ghost={ghost} />
+          case 'awacs':
+            return <AwacsMesh color={color} ghost={ghost} />
+          case 'ewJammer':
+            return <EwJammerMesh color={color} ghost={ghost} />
+          case 'aaBattery':
+            return <AaBatteryMesh color={color} ghost={ghost} />
+          case 'radarStation':
+            return <RadarStationMesh color={color} ghost={ghost} />
+          case 'supplyDepot':
+            return <SupplyDepotMesh color={color} ghost={ghost} />
+          case 'airfield':
+            return <AirfieldMesh color={color} ghost={ghost} />
+        }
+      })()}
+    </group>
+  )
 }
 
 export function Lights() {
   return (
     <>
-      <ambientLight intensity={0.55} />
-      <directionalLight position={[1500, 3200, 1200]} intensity={1.1} />
-      <directionalLight position={[-1200, 1800, -1500]} intensity={0.25} />
+      {/* twilight tactical: warm low sun + cool sky fill + faint bounce */}
+      <hemisphereLight args={['#2c567f', '#0d1114', 0.5]} />
+      <directionalLight
+        position={[2400, 2400, 1000]}
+        intensity={2.0}
+        color="#ffce95"
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-3600}
+        shadow-camera-right={3600}
+        shadow-camera-top={2800}
+        shadow-camera-bottom={-2800}
+        shadow-camera-near={200}
+        shadow-camera-far={12000}
+        shadow-bias={-0.0004}
+      />
+      <directionalLight position={[-1800, 1500, -2400]} intensity={0.45} color="#5b8dd6" />
+      <ambientLight intensity={0.1} />
     </>
   )
 }

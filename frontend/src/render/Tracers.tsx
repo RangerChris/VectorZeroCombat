@@ -46,8 +46,8 @@ function TracerMesh({ fx }: { fx: TracerFx }) {
   const color = fx.owner === 0 ? '#ffd166' : '#ff8c5a'
   return (
     <mesh ref={ref}>
-      <boxGeometry args={[TRACER_LENGTH, 2.2, 2.2]} />
-      <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.6} transparent opacity={0.9} />
+      <boxGeometry args={[TRACER_LENGTH, 1.6, 1.6]} />
+      <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.95} />
     </mesh>
   )
 }

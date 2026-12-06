@@ -4,21 +4,15 @@ import { STRUCTURE_STATS } from '../combat'
 import { kindLabel } from '../combat'
 import type { AiDifficulty, BuildKind, Formation } from '../combat'
 import type { Alert, HudView, MinimapView, RosterEntry } from '../combat'
+import { COLORS, FONT, MONO, btn, label, panel } from './ui'
 
 // §8.6 HUD chrome — dumb components over the pure hud.ts view models.
-
-const panel: React.CSSProperties = {
-  position: 'fixed',
-  fontFamily: 'monospace',
-  color: '#cfe3f5',
-  background: 'rgba(6,10,18,0.72)',
-  border: '1px solid #1d3a56',
-  borderRadius: 4,
-  padding: 8,
-}
+// Color/typography tokens come from render/ui.ts; :hover classes in index.css.
 
 const SIDE_HEX = ['#41c4ff', '#ff4b3e', '#5a6a7a'] // blue, red, neutral
 const OWNER_HEX = (owner: 0 | 1 | null): string => (owner === null ? SIDE_HEX[2] : SIDE_HEX[owner])
+
+const hpFracColor = (f: number): string => (f > 0.5 ? COLORS.ok : f > 0.25 ? COLORS.warn : COLORS.danger)
 
 /** §10.2: pick a difficulty before the match spawns (defaults to medium) */
 export function DifficultySelector({ onStart }: { onStart: (difficulty: AiDifficulty) => void }) {
@@ -31,31 +25,30 @@ export function DifficultySelector({ onStart }: { onStart: (difficulty: AiDiffic
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 24,
-        fontFamily: 'monospace',
-        color: '#cfe3f5',
-        background: '#060a12',
+        gap: 28,
+        fontFamily: FONT,
+        color: COLORS.text,
+        background: COLORS.bg,
       }}
     >
-      <div style={{ fontSize: 40, letterSpacing: 8 }}>VECTOR ZERO COMBAT</div>
-      <div style={{ color: '#7c93ac' }}>choose the enemy AI's difficulty (§9.5 — no resource cheats at any level)</div>
+      <div>
+        <div style={{ fontSize: 44, letterSpacing: 10, color: COLORS.bright, textShadow: '0 0 24px rgba(65,196,255,0.35)' }}>
+          VECTOR ZERO COMBAT
+        </div>
+        <div style={{ marginTop: 8, textAlign: 'center' }}>
+          <span style={{ ...label, letterSpacing: 4 }}>tactical air command · proof of concept</span>
+        </div>
+      </div>
+      <div style={{ ...label, fontSize: 11 }}>choose the enemy AI's difficulty — no resource cheats at any level</div>
       <div style={{ display: 'flex', gap: 16 }}>
         {(['easy', 'medium', 'hard'] as const).map(d => (
           <button
             key={d}
             onClick={() => onStart(d)}
-            style={{
-              fontFamily: 'monospace',
-              fontSize: 18,
-              padding: '12px 28px',
-              cursor: 'pointer',
-              color: '#cfe3f5',
-              background: '#0d1826',
-              border: '1px solid #2d6ca4',
-              borderRadius: 4,
-            }}
+            className="vzc-btn"
+            style={{ ...btn, fontSize: 17, letterSpacing: 3, padding: '13px 34px', textTransform: 'uppercase' }}
           >
-            {d.toUpperCase()}
+            {d}
           </button>
         ))}
       </div>
@@ -76,6 +69,7 @@ export function UnitRoster({
 }) {
   return (
     <div
+      className="vzc-scroll"
       style={{
         ...panel,
         left: 12,
@@ -93,41 +87,39 @@ export function UnitRoster({
           <button
             key={r.id}
             onClick={() => onSelect(r.id)}
+            className={isSel ? 'vzc-btn sel' : 'vzc-btn'}
             style={{
-              fontFamily: 'monospace',
               flex: '0 0 210px',
               textAlign: 'left',
-              padding: '6px 8px',
-              cursor: 'pointer',
-              color: '#cfe3f5',
-              background: isSel ? 'rgba(65,196,255,0.14)' : '#0d1826',
-              border: `1px solid ${isSel ? '#41c4ff' : '#1d3a56'}`,
-              borderRadius: 4,
+              padding: '7px 9px',
+              fontFamily: FONT,
+              color: COLORS.text,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-              <span style={{ color: isSel ? '#41c4ff' : '#f4f8ff' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
+              <span style={{ color: isSel ? COLORS.accent : COLORS.bright }}>
                 {r.name}
                 {r.aliveCount !== undefined && r.aliveCount > 0 && r.kind === 'drone' ? ` ${r.aliveCount}/12` : ''}
               </span>
-              <span style={{ color: '#7c93ac' }}>
+              <span style={{ color: COLORS.dim, fontWeight: 400 }}>
                 {r.docked && 'DOCK'}
-                {r.jammed && <span style={{ color: '#e8d24b' }}>JAM</span>}
+                {r.jammed && <span style={{ color: COLORS.warn }}>JAM</span>}
               </span>
             </div>
-            <div style={{ background: '#12212f', height: 4, marginTop: 3 }}>
+            <div style={{ background: COLORS.hp, height: 4, marginTop: 4, borderRadius: 2 }}>
               <div
                 style={{
                   width: `${Math.max(0, r.hpFrac) * 100}%`,
                   height: '100%',
-                  background: r.hpFrac > 0.5 ? '#3fae6a' : r.hpFrac > 0.25 ? '#e8d24b' : '#ff4b3e',
+                  background: hpFracColor(r.hpFrac),
+                  borderRadius: 2,
                 }}
               />
             </div>
-            <div style={{ fontSize: 10, color: '#7c93ac', marginTop: 2 }}>
+            <div style={{ fontSize: 10, color: COLORS.dim, marginTop: 3, fontFamily: MONO }}>
               {r.stats.unarmed ? 'unarmed' : `${r.stats.dps} dps @ ${r.stats.range}`} · spd {r.stats.speed}
             </div>
-            <div style={{ fontSize: 10, color: '#9db4cc', marginTop: 1 }}>{r.orderLabel}</div>
+            <div style={{ fontSize: 10, color: '#9db4cc', marginTop: 2 }}>{r.orderLabel}</div>
           </button>
         )
       })}
@@ -140,40 +132,43 @@ export function SelectionPanel({ hud, onFormation }: { hud: HudView; onFormation
   if (hud.selection.length === 0) return null
   const droneSquads = hud.selection.filter(s => s.kind === 'drone' && !s.docked)
   return (
-    <div style={{ ...panel, left: 12, bottom: 118, width: 300, maxHeight: '38vh', overflowY: 'auto' }}>
+    <div className="vzc-scroll" style={{ ...panel, left: 12, bottom: 118, width: 300, maxHeight: '38vh', overflowY: 'auto' }}>
+      <div style={{ ...label, marginBottom: 6 }}>selection</div>
       {hud.selection.map(s => {
         const squad = s.aliveCount !== undefined && s.aliveCount > 0 && s.kind === 'drone'
         return (
           <div key={s.id} style={{ marginBottom: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-              <span>{kindLabel(s.kind)}{squad ? ` ${s.aliveCount}/12` : ''}</span>
-              {s.docked && <span style={{ color: '#7c93ac' }}>DOCKED</span>}
-              {s.jammed && <span style={{ color: '#e8d24b' }}>JAMMED</span>}
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600 }}>
+              <span style={{ color: COLORS.bright }}>{kindLabel(s.kind)}{squad ? ` ${s.aliveCount}/12` : ''}</span>
+              <span>
+                {s.docked && <span style={{ color: COLORS.dim, fontSize: 10, letterSpacing: 1 }}>DOCKED</span>}
+                {s.jammed && <span style={{ color: COLORS.warn, fontSize: 10 }}>JAMMED</span>}
+              </span>
             </div>
-            <div style={{ background: '#12212f', height: 5, marginTop: 3 }}>
+            <div style={{ background: COLORS.hp, height: 5, marginTop: 4, borderRadius: 2 }}>
               <div
                 style={{
                   width: `${Math.max(0, s.hpFrac) * 100}%`,
                   height: '100%',
-                  background: s.hpFrac > 0.5 ? '#3fae6a' : s.hpFrac > 0.25 ? '#e8d24b' : '#ff4b3e',
+                  background: hpFracColor(s.hpFrac),
+                  borderRadius: 2,
                 }}
               />
             </div>
-            <div style={{ fontSize: 11, color: '#7c93ac', marginTop: 2 }}>{s.orderLabel}</div>
+            <div style={{ fontSize: 11, color: COLORS.dim, marginTop: 3 }}>{s.orderLabel}</div>
             {squad && droneSquads.length > 0 && (
-              <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+              <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
                 {(['wedge', 'line', 'echelon', 'ball'] as const).map(f => (
                   <button
                     key={f}
                     onClick={() => onFormation(f)}
+                    className={s.formation === f ? 'vzc-btn sel' : 'vzc-btn'}
                     style={{
-                      fontFamily: 'monospace',
+                      fontFamily: FONT,
                       fontSize: 10,
-                      cursor: 'pointer',
-                      color: s.formation === f ? '#060a12' : '#cfe3f5',
-                      background: s.formation === f ? '#41c4ff' : '#12212f',
-                      border: '1px solid #1d3a56',
-                      padding: '1px 4px',
+                      padding: '2px 7px',
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.5,
                     }}
                   >
                     {f}
@@ -199,33 +194,32 @@ const BUILD_ORDER: readonly { kind: BuildKind; cost: number; seconds: number }[]
 export function BuildBar({ hud, onBuild }: { hud: HudView; onBuild: (kind: BuildKind) => void }) {
   const q = hud.queue
   return (
-    <div style={{ ...panel, left: '50%', transform: 'translateX(-50%)', bottom: 118, display: 'flex', alignItems: 'center', gap: 8 }}>
-      <div style={{ minWidth: 120, textAlign: 'center' }}>
-        <div style={{ fontSize: 18, color: '#f4f8ff' }}>{Math.floor(hud.credits)} cr</div>
-        <div style={{ fontSize: 11, color: '#7c93ac' }}>+{hud.income}/s</div>
+    <div style={{ ...panel, left: '50%', transform: 'translateX(-50%)', bottom: 118, display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ minWidth: 128, textAlign: 'center', padding: '0 6px' }}>
+        <div style={{ fontSize: 20, color: COLORS.bright, fontFamily: MONO, fontWeight: 600 }}>{Math.floor(hud.credits)} cr</div>
+        <div style={{ fontSize: 11, color: COLORS.ok, fontFamily: MONO }}>+{hud.income}/s</div>
       </div>
+      <div style={{ width: 1, alignSelf: 'stretch', background: '#1d3a56', margin: '0 2px' }} />
       {BUILD_ORDER.map(b => (
         <button
           key={b.kind}
           onClick={() => onBuild(b.kind)}
           disabled={hud.credits < b.cost}
           title={b.kind}
+          className="vzc-btn"
           style={{
-            fontFamily: 'monospace',
+            fontFamily: FONT,
             fontSize: 11,
-            padding: 4,
-            cursor: hud.credits < b.cost ? 'default' : 'pointer',
-            color: '#cfe3f5',
-            background: '#12212f',
-            border: '1px solid #1d3a56',
+            padding: 5,
           }}
         >
-          <div style={{ color: hud.credits < b.cost ? '#54688a' : '#f4f8ff' }}>{b.cost}</div>
-          <div style={{ color: '#7c93ac' }}>{b.seconds}s</div>
+          <div style={{ color: hud.credits < b.cost ? '#54688a' : COLORS.bright, fontFamily: MONO }}>{b.cost}</div>
+          <div style={{ color: COLORS.dim }}>{b.seconds}s</div>
         </button>
       ))}
-      <div style={{ minWidth: 130, fontSize: 11, color: '#7c93ac' }}>
-        <div>queue: {q.items}</div>
+      <div style={{ width: 1, alignSelf: 'stretch', background: '#1d3a56', margin: '0 2px' }} />
+      <div style={{ minWidth: 130, fontSize: 11, color: COLORS.dim }}>
+        <div>queue: <span style={{ fontFamily: MONO }}>{q.items}</span></div>
         {q.currentKind && (
           <div>
             {kindLabel(q.currentKind)} {Math.min(100, Math.round(q.currentProgress * 100))}%
@@ -306,7 +300,8 @@ export function Minimap({ mini, matchTime }: { mini: MinimapView; matchTime: num
     }
   }, [mini, matchTime])
   return (
-    <div style={{ ...panel, right: 12, top: 12, padding: 4 }}>
+    <div style={{ ...panel, right: 12, top: 12, padding: 6 }}>
+      <div style={{ ...label, fontSize: 9, margin: '0 0 4px 4px' }}>tactical map</div>
       <canvas ref={ref} width={W} height={H} />
     </div>
   )
@@ -317,7 +312,10 @@ export function Alerts({ alerts }: { alerts: Alert[] }) {
   return (
     <div style={{ position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
       {alerts.slice(-3).map(a => (
-        <div key={`${a.tick}:${a.text}`} style={{ ...panel, padding: '3px 10px', fontSize: 12, background: 'rgba(6,10,18,0.85)' }}>
+        <div
+          key={`${a.tick}:${a.text}`}
+          style={{ ...panel, position: 'static', padding: '4px 14px', fontSize: 12, background: 'rgba(6,10,18,0.88)', borderLeft: '2px solid #e8d24b' }}
+        >
           {a.text}
         </div>
       ))}
