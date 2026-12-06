@@ -28,3 +28,65 @@ shots/
 
 # build/coverage artifacts
 artifacts/
+
+# CCGS framework (Claude-Code-Game-Studios) — local-only install, use globally
+# or re-copy it into new projects; never part of the repo history.
+.claude/docs/
+.claude/engines/
+.claude/genres/
+.claude/hooks/
+.claude/rules/
+.claude/scripts/
+.claude/skills/
+.claude/settings.json
+.claude/statusline.sh
+.claude/agents/accessibility-specialist.md
+.claude/agents/ai-programmer.md
+.claude/agents/analytics-engineer.md
+.claude/agents/art-director.md
+.claude/agents/audio-director.md
+.claude/agents/community-manager.md
+.claude/agents/creative-director.md
+.claude/agents/devops-engineer.md
+.claude/agents/economy-designer.md
+.claude/agents/engine-programmer.md
+.claude/agents/game-designer.studio.md
+.claude/agents/gameplay-programmer.md
+.claude/agents/godot-*.md
+.claude/agents/lead-programmer.md
+.claude/agents/level-designer.md
+.claude/agents/live-ops-designer.md
+.claude/agents/localization-lead.md
+.claude/agents/narrative-director.md
+.claude/agents/network-programmer.md
+.claude/agents/performance-analyst.md
+.claude/agents/producer.md
+.claude/agents/prototyper.md
+.claude/agents/qa-lead.md
+.claude/agents/qa-tester.md
+.claude/agents/release-manager.md
+.claude/agents/security-engineer.md
+.claude/agents/sound-designer.md
+.claude/agents/systems-designer.md
+.claude/agents/technical-artist.md
+.claude/agents/technical-director.md
+.claude/agents/tools-programmer.md
+.claude/agents/ue-*.md
+.claude/agents/ui-programmer.md
+.claude/agents/unity-*.md
+.claude/agents/unreal-specialist.md
+.claude/agents/ux-designer.md
+.claude/agents/world-builder.md
+.claude/agents/writer.md
+# CCGS engine-reference/registry docs (kept local like the framework itself)
+docs/CLAUDE.md
+docs/architecture/
+docs/engine-reference/
+docs/registry/
+docs/migration-guide-v1.1.md
+docs/COLLABORATIVE-DESIGN-PRINCIPLE.md
+docs/skill-flow-diagrams.md
+docs/WORKFLOW-GUIDE.md
+project.yaml
+# CCGS hook-written session state
+production/
