@@ -2,6 +2,9 @@
     "name": "VZC.Presentation",
     "rootNamespace": "VZC.Presentation",
     "references": [
-        "VZC.Sim"
+        "VZC.Sim",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.InputSystem"
     ]
 }
