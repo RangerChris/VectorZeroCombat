@@ -18,10 +18,10 @@ someone can see it; an EW jammer only matters if AA is watching; an AWACS is wor
 lets your interceptors find things.
 
 - **Real-time**, deterministic fixed-step sim at 10 Hz, rendered ~60 fps, pause + 1x/2x/4x speed.
-- **Look**: low-poly, flat-shaded solid models with lighting — each unit built procedurally from stock
-  3D geometry so it *reads as what it is* (a jet has fuselage and swept wings, a helicopter has a rotor,
-  the AWACS has a radome), tinted by team color. No textures, no imported assets — just recognizable
-  shaded silhouettes over the minimal vector map.
+- **Look** *(amended 2026-12-07, supersedes the original low-poly rule)*: photoreal-ish military
+  sim over a real ocean/terrain/sky — imported free or CC0 assets (textures, meshes, HDRI) plus
+  procedural environment geometry; units stay per-kind recognizable and team-tinted so silhouettes
+  keep carrying the fog-of-war read. Every imported pack's source + license lives in `docs/assets.md`.
 - **One battle, ~10–15 minutes.** Win by destroying the enemy airfield; annihilation is the fallback.
 - **7 controllable airframe types + 4 static structure types**, one damage matrix, fog-of-war.
 - **Player vs AI** with utility-scored strategic AI at 3 difficulty levels (behavioral differences, no

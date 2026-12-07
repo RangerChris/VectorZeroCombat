@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-**Vector Zero Combat** — strategic browser-based game set in future aerial combat: drones, drone swarms, fighter jets, helicopters, stealth bombing. Proof of concept for game features, gameplay, and structure. Visuals are low-poly flat-shaded solid models that read as what they represent (no textures, no imported assets); the focus is game rules, game AI, and a dynamic world.
+**Vector Zero Combat** — strategic browser-based game set in future aerial combat: drones, drone swarms, fighter jets, helicopters, stealth bombing. Proof of concept for game features, gameplay, and structure. Visuals aim for a photoreal-ish military-sim look (real terrain, ocean, sky, detailed unit models) based on three reference mockups (see `docs/assets.md`); the focus is game rules, game AI, and a dynamic world.
 
 Layout:
 
@@ -47,7 +47,7 @@ Backend (run from repo root):
 ## Conventions
 
 - Frontend: game rules/simulation are pure TypeScript, never mixed with rendering. R3F components consume simulation state only.
-- The visual style is low-poly flat-shaded solid models (lighting, team-color tinting, per-kind recognizable silhouettes) — no textures and no imported 3D assets.
+- The visual style is a photoreal-ish military-sim look: real ocean, terrain, sky and lighting from imported free/CC0 assets plus procedural environment geometry, with detailed unit meshes tinted by team color (readability still comes from silhouettes + team tinting). Imported assets are allowed; every pack's source and license must be recorded in `docs/assets.md`. The old low-poly flat-shaded rule was superseded 2026-12-07.
 
 ## Agents
 
