@@ -31,9 +31,24 @@ Reference mockups driving the art direction (user-provided, not shipped assets):
   shadow the real one — keep exactly one.
 - Play-mode `SaveOpenScenes` persists play-built objects into the scene file
   (a stray zone disc/structure got baked in once and cleaned after).
-- Open issue: a code-assigned materialTemplate renders the splat black — the
-  inspector normally pushes `_Splat0..3` into the material; a manual push was
-  attempted but not yet verified. Terrain geometry, islands and sea floor
-  otherwise render and are textured (sand visible close up).
+- ~~Open issue: a code-assigned materialTemplate renders the splat black~~ —
+  RESOLVED 2026-12-07. Two stacked causes: (1) the bake scripts deleted and
+  recreated `CombatTerrainData.asset` while the scene held three `vz.terrain`
+  duplicates whose references became NULL (baked scene saved with orphaned
+  refs), and (2) a fresh `Material(URP Terrain/Lit)` never gets `_Control`.
+  Fix: single `vz.terrain` → `CombatTerrainData.asset` + `CombatTerrainMat.mat`
+  with `_Control` = `TerrainData.GetAlphamapTexture(0)`, `_Splat0..3` =
+  layer textures, `_NumLayersCount` = 4; scene-saved. Verified via
+  flat-color splat bisect (screenshots/splat_colortest.png): islands = rock,
+  sea floor = sand, patches = grass/forest. The brown plane beyond the terrain
+  edges is the HDRI panorama's ground half, not a surface. Play-mode dark sea
+  is the opaque ocean plane at `SeaLevel.Y`, expected.
 - Editor was repeatedly left in play mode between CLI steps, failing later
   setup — always `editor.playmode stop` + verify `isPlaying=false` first.
+- New facts from the 2026-12-07 repair session: `TerrainData.alphamapTexture`
+  does not exist in 6000.4 — use `GetAlphamapTexture(0)`. A plain
+  `AddComponent<Terrain>()` has no `TerrainCollider`; the baked scene now has
+  one. `TerrainData2`/`MiniTerrainData` bisect leftovers deleted. The
+  `WorldBuilder.BuildTerrain()` runtime fallback still binds no splats (and
+  loads a nonexistent `grass_diff`) — dead while the baked terrain exists, but
+  fix it before ever re-enabling runtime generation.
