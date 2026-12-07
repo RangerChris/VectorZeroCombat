@@ -4,6 +4,7 @@
     "references": [
         "VZC.Sim",
         "VZC.Presentation",
-        "UnityEngine.UI"
+        "UnityEngine.UI",
+        "Unity.InputSystem"
     ]
 }

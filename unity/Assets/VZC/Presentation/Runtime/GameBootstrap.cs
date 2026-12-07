@@ -63,16 +63,18 @@ namespace VZC.Presentation
             World.BuildSun();
             World.BuildProbe();
 
-            // the sim + world sync
+            // the sim + world sync; the HUD's §10.2 difficulty picker spawns the
+            // match (SceneRenderer and CameraRig tolerate a null State until then)
             var driverGo = new GameObject("vz.sim");
             Driver = driverGo.AddComponent<SimDriver>();
-            Driver.NewMatch(Seed);
             driverGo.transform.SetParent(transform, false);
 
             var renderGo = new GameObject("vz.renderer");
             Renderer_ = renderGo.AddComponent<SceneRenderer>();
             Renderer_.Driver = Driver;
             renderGo.transform.SetParent(transform, false);
+            // the §8.6 HUD (VZC.UI assembly) attaches itself after scene load —
+            // Presentation cannot reference UI (VZC.UI depends on Presentation)
         }
     }
 }
