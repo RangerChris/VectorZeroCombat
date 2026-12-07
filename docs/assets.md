@@ -10,4 +10,30 @@ Reference mockups driving the art direction (user-provided, not shipped assets):
 
 | Asset | Source | License | Imported as | Used for |
 |---|---|---|---|---|
-| (pending — first packs land with the environment milestone) | | | | |
+| [zuujis-cc0/free-game-assets-aircraft](https://github.com/zuujis-cc0/free-game-assets) (f16, f15, f22, fa18, a320) | github.com/zuujis-cc0, v1.0.0 release | CC0 1.0 (`LICENSE.txt` in folder) | `unity/Assets/Resources/Models/Aircraft/*.glb` | fighterJet(f16), interceptor(f15), stealthBomber(f22, temp), ewJammer(fa18/E-18 stand-in), awacs(a320, temp) |
+| Poly Haven `aerial_beach_01` (diff 2k) | polyhaven.com/a/aerial_beach_01 | CC0 1.0 | `Resources/Environment/Textures/sand_diff.jpg` | terrain sand splat |
+| Poly Haven `leafy_grass` (diff 2k) | polyhaven.com/a/leafy_grass | CC0 1.0 | `Resources/Environment/Textures/leafy_grass_diff.jpg` | terrain grass splat |
+| Poly Haven `aerial_rocks_01` (diff 2k) | polyhaven.com/a/aerial_rocks_01 | CC0 1.0 | `Resources/Environment/Textures/rock_diff.jpg` | terrain rock splat |
+| Poly Haven `forest_ground_04` (diff 2k) | polyhaven.com/a/forest_ground_04 | CC0 1.0 | `Resources/Environment/Textures/forest_diff.jpg` | terrain forest splat |
+| Poly Haven `kloofendal_48d_partly_cloudy_puresky` (hdr 4k) | polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 1.0 | `Resources/Environment/Sky/sky_4k.hdr` | Skybox/Panoramic sky |
+
+### Unity terrain bake — hard-won facts (2026-12-07)
+
+- `TerrainData.SetHeights(array[x,y])`: **first array dim = Z index, second = X**
+  (verified by roundtrip) — write `heights[zIndex, xIndex]`, splat likewise.
+- `SetAlphamaps` throws ("Float array size wrong (layers should be 0)") unless
+  `terrainLayers` is assigned **before** the call; `alphamapResolution` must be
+  set before it as well.
+- `CreateAsset(td)` **before** filling the data leaves the asset's default
+  control texture zero → terrain renders black; set data first, then CreateAsset
+  + `SetDirty` + `SaveAssets` (the mini-terrain bisect proved both directions).
+- Duplicate `vz.terrain` objects from failed bakes stack in the scene and
+  shadow the real one — keep exactly one.
+- Play-mode `SaveOpenScenes` persists play-built objects into the scene file
+  (a stray zone disc/structure got baked in once and cleaned after).
+- Open issue: a code-assigned materialTemplate renders the splat black — the
+  inspector normally pushes `_Splat0..3` into the material; a manual push was
+  attempted but not yet verified. Terrain geometry, islands and sea floor
+  otherwise render and are textured (sand visible close up).
+- Editor was repeatedly left in play mode between CLI steps, failing later
+  setup — always `editor.playmode stop` + verify `isPlaying=false` first.
