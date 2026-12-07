@@ -15,12 +15,12 @@ namespace VZC.Presentation
         public const double DeepSea = -55;
         public const double BeachLow = -6;
         public const double BeachHigh = 6;
-        public const double Plateau = 130;
+        public const double Plateau = 260;
         public const double MaxNoise = 10;
 
         /// <summary>Min heights the two base sites (plateau) and their runway
         /// aprons (±1500) must reach — WorldBuilder asserts these hold.</summary>
-        public static readonly (double Plateau, double Apron) AirfieldSiteMinHeight = (110, 20);
+        public static readonly (double Plateau, double Apron) AirfieldSiteMinHeight = (240, 60);
 
         /// <summary>Land blobs: (cx, cz, rx, rz) — elliptical footprint, 1 at
         /// center → sea at edge. Islands are the max of blobs (union).</summary>
@@ -43,9 +43,11 @@ namespace VZC.Presentation
         public static double Height(double x, double z)
         {
             var m = Mask(x, z);
+            // coast profile: open sea → narrow beach shelf → a broad grassy rise
+            // (gentler slopes keep the islands green with rock on cliffs only)
             var h = m <= 0.5 ? Mix(DeepSea, BeachLow, m / 0.5)
-                : m <= 0.75 ? Mix(BeachLow, BeachHigh, (m - 0.5) / 0.25)
-                : BeachHigh + (Plateau - BeachHigh) * Smooth((m - 0.75) / 0.25);
+                : m <= 0.62 ? Mix(BeachLow, BeachHigh, (m - 0.5) / 0.12)
+                : BeachHigh + (Plateau - BeachHigh) * Smooth(System.Math.Min(1.0, (m - 0.62) / 0.30));
             // §7.3 ridges override the plateau as big cones (sim LOS geometry)
             foreach (var t in Terrain)
             {
@@ -63,16 +65,23 @@ namespace VZC.Presentation
         /// <summary>Splat weights for layers [sand, grass, rock, forest]; sum 1.</summary>
         /// <param name="h">height in meters</param>
         /// <param name="slope">0 flat … 1 vertical</param>
-        public static double[] SplatWeights(double h, double slope)
+        /// <param name="patch">value-noise patch 0…1 used to scatter forest clumps</param>
+        public static double[] SplatWeights(double h, double slope, double patch)
         {
-            var land = Clamp((h - 8) / 30, 0, 1);
-            var rock = Smooth(Clamp((slope - 0.55) / 0.3, 0, 1));
-            var forest = Smooth(Clamp((h - 200) / 100, 0, 1)) * (1 - rock);
+            var land = Clamp((h - 6) / 24, 0, 1); // wide sand/foreshore band reads as beaches
+            var rock = Smooth(Clamp((slope - 0.7) / 0.2, 0, 1));
+            var forest = Smooth(Clamp((patch - 0.62) / 0.2, 0, 1)) * (1 - rock);
             var grass = (1 - rock) * (1 - forest) * land;
             var sand = 1 - land;
             var sum = sand + grass + rock + forest;
             if (sum <= 0) return new double[] { 1, 0, 0, 0 };
             return new[] { sand / sum, grass / sum, rock / sum, forest / sum };
+        }
+
+        /// <summary>Forest-clump field 0…1 — the patch input for SplatWeights.</summary>
+        public static double PatchNoise(double x, double z)
+        {
+            return ValueNoise(x / 700 + 11, z / 700 + 53) * 0.7 + ValueNoise(x / 220 + 91, z / 220 + 7) * 0.3;
         }
 
         /// <summary>Union of all blobs: 1 deep inside land, ≤ 0 in open sea.</summary>

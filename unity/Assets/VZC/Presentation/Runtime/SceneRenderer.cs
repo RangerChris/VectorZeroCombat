@@ -75,11 +75,12 @@ namespace VZC.Presentation
                     bodies[id] = body;
                 }
                 var lane = VizKinds.LaneOf(e.Kind);
-                var bob = Ambience.BobY(wallClock, lane);
+                // honest meters now: structures sit on the islands, flyers at cruise alt
+                var y = lane > 0
+                    ? lane + SeaLevel.Y + Ambience.BobY(wallClock, lane)
+                    : WorldBuilder.GroundY(e.Pos.X, e.Pos.Z) + 12;
                 body.transform.position = new Vector3(
-                    (float)e.Pos.X,
-                    (float)(lane * 0.25 + 10 + bob * 0.25), // compressed lanes keep the battle readable
-                    (float)e.Pos.Z);
+                    (float)e.Pos.X, (float)y, (float)e.Pos.Z);
                 body.transform.rotation = Quaternion.Euler(0, (float)(-e.Heading * 180 / System.Math.PI), 0);
                 // squadron attrition shrinks the delta planform (§4.3 carry)
                 if (e.Kind == Drone && e.AliveCount.HasValue)
@@ -89,11 +90,16 @@ namespace VZC.Presentation
                     s.x = s.z = 0.6f + 0.4f * frac;
                     body.transform.localScale = s;
                 }
-                // visibility: undetected enemies disappear entirely (§5.6; the sim map is
-                // commander-truth, the renderer is a per-tick view of it)
-                var vis = Detection.VisibilityOf(e, 1, state.Tick); // the human player is player 0
-                if (e.Owner == 0) vis = Detection.Visible;
-                body.SetActive(vis != Detection.Hidden);
+                // visibility: undetected enemies disappear entirely (§5.6) — the
+                // renderer shows commander truth for the human player (player 0)
+                if (e.Owner == 0)
+                {
+                    body.SetActive(true);
+                }
+                else
+                {
+                    body.SetActive(Detection.VisibilityOf(e, 0, state.Tick) != Detection.Hidden);
+                }
             }
             foreach (var kv in bodies)
             {
@@ -107,10 +113,28 @@ namespace VZC.Presentation
 
         private GameObject BuildEntity(string kind, int owner)
         {
-            var recipe = VizKinds.Recipe(kind);
             var root = new GameObject($"vz.{kind}.{owner}");
             var team = UnityColor(Theme.Hex(Theme.SideColorHex(owner)));
             var teamDim = new Color(team.r * 0.55f, team.g * 0.55f, team.b * 0.55f, 1);
+            // imported CC0 model (docs/assets.md) when the kind has one
+            var res = UnitModelCatalog.ResourceOf(kind);
+            if (res != null)
+            {
+                var prefab = Resources.Load<GameObject>(res);
+                if (prefab != null)
+                {
+                    var model = Object.Instantiate(prefab, root.transform, false);
+                    var s = (float)UnitModelCatalog.ScaleOf(kind);
+                    model.transform.localScale = new Vector3(s, s, s);
+                    foreach (var r in model.GetComponentsInChildren<Renderer>())
+                    {
+                        r.material.SetColor("_BaseColor", team);
+                        r.material.SetColor("_Color", team);
+                    }
+                    return root;
+                }
+            }
+            var recipe = VizKinds.Recipe(kind);
             foreach (var part in recipe.Parts)
             {
                 GameObject obj;

@@ -8,7 +8,7 @@ namespace VZC.Presentation
     {
         public const double BloomThreshold = 0.22;
         public const double BloomIntensity = 0.9;
-        public const double VignetteIntensity = 0.55;
-        public const double VignetteSmoothness = 0.75;
+        public const double VignetteIntensity = 0.3;
+        public const double VignetteSmoothness = 0.5;
     }
 }

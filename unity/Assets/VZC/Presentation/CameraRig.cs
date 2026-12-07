@@ -58,7 +58,7 @@ namespace VZC.Presentation
         public double Distance = 1400;
         public double PanSpeed = 1400;
         public double ZoomSpeed = 900;
-        public Vec2 Target = new Vec2(0, -400);
+        public Vec2 Target = new Vec2(0, -1000); // on the south airfield island
 
         private void LateUpdate()
         {
@@ -95,9 +95,10 @@ namespace VZC.Presentation
 
             var o = CameraMath.Offset(Yaw, Pitch, Distance);
             var t = transform;
-            t.position = new Vector3((float)(Target.X + o.X), (float)o.Y, (float)(Target.Z + o.Z));
+            var groundY = WorldBuilder.GroundY(Target.X, Target.Z); // basing on the real terrain
+            t.position = new Vector3((float)(Target.X + o.X), (float)(groundY + o.Y), (float)(Target.Z + o.Z));
             t.rotation = Quaternion.LookRotation(
-                new Vector3((float)(Target.X - t.position.x), (float)(-o.Y), (float)(Target.Z - t.position.z)).normalized,
+                new Vector3((float)(Target.X - t.position.x), (float)(groundY - t.position.y), (float)(Target.Z - t.position.z)).normalized,
                 Vector3.up);
         }
     }

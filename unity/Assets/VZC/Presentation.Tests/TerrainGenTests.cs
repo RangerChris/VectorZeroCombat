@@ -65,16 +65,19 @@ namespace VZC.Presentation.Tests
         public void Splat_weights_sum_at_most_one_and_pick_beaches()
         {
             // sea floor and beach shelf: pure sand
-            var w = TerrainGen.SplatWeights(2, 0.0);
+            var w = TerrainGen.SplatWeights(2, 0.0, 0.5);
             Assert.That(w[0], Is.EqualTo(1).Within(1e-6));
-            // high plateau with flat slope: grass dominant, no sand
-            var g = TerrainGen.SplatWeights(180, 0.0);
+            // land plateau away from forest noise: grass dominant, no sand
+            var g = TerrainGen.SplatWeights(180, 0.0, 0.2);
             Assert.That(g[0], Is.EqualTo(0).Within(1e-6));
             Assert.That(g[1], Is.EqualTo(1).Within(1e-6));
+            // forest clumps land where the noise patch is dense
+            var f = TerrainGen.SplatWeights(180, 0.0, 0.95);
+            Assert.That(f[3], Is.EqualTo(1).Within(1e-6));
             // steep slopes become rock
-            var r = TerrainGen.SplatWeights(180, 0.9);
+            var r = TerrainGen.SplatWeights(180, 0.9, 0.0);
             Assert.That(r[2], Is.EqualTo(1).Within(1e-6));
-            foreach (var v in new[] { w, g, r })
+            foreach (var v in new[] { w, g, f, r })
             {
                 var sum = v[0] + v[1] + v[2] + v[3];
                 Assert.That(sum, Is.EqualTo(1).Within(1e-6));
